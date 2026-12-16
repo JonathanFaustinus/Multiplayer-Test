@@ -5,11 +5,11 @@ A two-player, real-time detective mystery web game with a ChatGPT-inspired chat 
 ## Features
 - Create a private room and share its 6-character invite code.
 - Join from another phone, tablet, or computer.
+- **Two multiplayer modes**:
+  - **1 vs 1 Duel Arena**: 5 varied head-to-head games in a continuous series (**Tebak Kata Cepat**, **Suit Taktis 1v1**, **Duel Kuis Kilat**, **Tebak Angka Rahasia**, and **Duel Deduksi Cepat**) with live scoreboard and automatic transition to the next game when one finishes.
+  - **Detective Co-op**: 3 distinct mystery cases with private clues, shared evidence reveals, two-player accusation flow, and automatic transition to the next case.
 - Live shared chat using Socket.IO.
-- Game Master narrative and a playable starter mystery.
-- Private evidence delivered separately to each detective.
-- Shared evidence reveals and two-player accusation flow.
-- Responsive layout for desktop and mobile.
+- Responsive ChatGPT-inspired layout for desktop and mobile.
 
 ## Run locally
 Requires Node.js 18 or newer.

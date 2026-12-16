@@ -2,44 +2,243 @@
 <html lang="id">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#212121"><title>Detective Room</title>
+  <meta name="theme-color" content="#212121"><title>Game Room 1v1 &amp; Detective</title>
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/style.css?v=5">
 </head>
 <body>
   <div class="app-shell">
     <aside class="sidebar" id="sidebar">
-      <div class="side-top"><div class="brand-mark">◈</div><span class="brand-name">Detective Room</span><button class="icon-btn mobile-only" id="closeSidebar" aria-label="Tutup">×</button></div>
-      <button class="new-room" id="newRoomBtn"><span>＋</span> New investigation</button>
-      <div class="side-label">WORKSPACE</div>
-      <div class="side-link active"><span>▤</span> Current room</div>
-      <div class="side-link muted"><span>◷</span> Case history <small>Coming soon</small></div>
+      <div class="side-top"><div class="brand-mark">◈</div><span class="brand-name">Game Room 1v1</span><button class="icon-btn mobile-only" id="closeSidebar" aria-label="Tutup">×</button></div>
+      <button class="new-room" id="newRoomBtn"><span>＋</span> New game room</button>
+      <div class="side-label">GAME MODES</div>
+      <div class="side-link active" id="sideCurrentRoom"><span>▤</span> Current room</div>
+      <div class="side-link muted"><span>⚔</span> 1 vs 1 Duel <small>11 games</small></div>
+      <div class="side-link muted"><span>🌍</span> Live Quiz API <small>∞ soal</small></div>
+      <div class="side-link muted"><span>⌕</span> Detective Co-op <small>4 cases</small></div>
       <div class="side-spacer"></div>
-      <div class="profile"><div class="avatar" id="profileAvatar">D</div><div class="profile-copy"><strong id="profileName">Detective</strong><span>Investigator account</span></div><span class="more">···</span></div>
+      <div class="profile"><div class="avatar" id="profileAvatar">P</div><div class="profile-copy"><strong id="profileName">Player</strong><span id="profileRole">Multiplayer account</span></div><span class="more">···</span></div>
     </aside>
     <main class="main">
-      <header class="topbar"><button class="icon-btn mobile-only" id="openSidebar">☰</button><div class="top-title">Detective Room <span class="chevron">⌄</span></div><div class="top-actions"><span class="connection"><i></i> Live</span><button class="share-btn" id="shareBtn" disabled>↗ <span>Share room</span></button></div></header>
+      <header class="topbar">
+        <button class="icon-btn mobile-only" id="openSidebar">☰</button>
+        <div class="top-title" id="topTitle">Game Room <span class="chevron">⌄</span></div>
+        <div class="top-actions">
+          <span class="connection"><i></i> Live</span>
+          <button class="help-btn" id="helpBtn" title="Panduan & Cara Main" aria-label="Panduan">?</button>
+          <button class="share-btn" id="shareBtn" disabled>↗ <span>Share room</span></button>
+        </div>
+      </header>
+
       <section class="screen welcome-screen" id="welcomeScreen">
-        <div class="welcome-content"><div class="hero-symbol">◈</div><p class="eyebrow">A TWO-PLAYER MYSTERY EXPERIENCE</p><h1>Every clue matters.<br><span>Every decision counts.</span></h1><p class="welcome-desc">Bentuk tim investigasi, pecahkan misteri, dan temukan kebenaran bersama.</p>
-          <div class="entry-grid"><div class="entry-card"><div class="entry-icon">＋</div><h3>Create a room</h3><p>Mulai kasus baru dan undang temanmu.</p><label>Nama detective</label><input id="createName" maxlength="24" placeholder="Masukkan nama kamu" value="Detective 1"><button class="primary-btn full" id="createBtn">Create room <span>→</span></button></div>
-          <div class="entry-card"><div class="entry-icon secondary-icon">↗</div><h3>Join a room</h3><p>Sudah punya kode? Gabung ke investigasi temanmu.</p><label>Nama detective</label><input id="joinName" maxlength="24" placeholder="Masukkan nama kamu" value="Detective 2"><label>Room code</label><input id="roomCode" class="code-input" maxlength="6" placeholder="CONTOH: A7K2QX"><button class="outline-btn full" id="joinBtn">Join room <span>→</span></button></div></div>
-          <div class="privacy-note">♧ &nbsp; Private room · Maksimal 2 detectives · Real-time sync</div>
+        <div class="welcome-content">
+          <div class="hero-symbol">◈</div>
+          <p class="eyebrow">10 CREATIVE 1 VS 1 GAMES · LIVE QUIZ DATASET · CO-OP MYSTERY</p>
+          <h1>Play head-to-head.<br><span>Never the same round twice.</span></h1>
+          <p class="welcome-desc">10 jenis game 1 vs 1 variatif (Kuis Global API, Tebak Emoji, Bom Kata 10 Detik, Benar/Hoaks, Hitung Cepat, Suit 2×, Siapa Aku, Tebak Angka, Deduksi) dengan sistem Best-of atau Endless!</p>
+          <div class="entry-grid">
+            <div class="entry-card">
+              <div class="entry-icon">＋</div>
+              <h3>Create a room</h3>
+              <p>Pilih mode game dan target kemenangan, lalu undang lawanmu.</p>
+              <label>Pilih mode permainan</label>
+              <div class="mode-picker" id="createModePicker">
+                <button type="button" class="mode-pill active" data-mode="duel">⚔️ 1 vs 1 Duel<small>11 game acak + Live API</small></button>
+                <button type="button" class="mode-pill" data-mode="detective">🔍 Detective Co-op<small>4 kasus misteri</small></button>
+              </div>
+              <div id="createTargetWrap">
+                <label>Target skor kemenangan (First to)</label>
+                <div class="goal-picker" id="createGoalPicker">
+                  <button type="button" class="goal-pill" data-goal="3">First to 3</button>
+                  <button type="button" class="goal-pill active" data-goal="5">First to 5</button>
+                  <button type="button" class="goal-pill" data-goal="10">First to 10</button>
+                  <button type="button" class="goal-pill" data-goal="0">Endless ∞</button>
+                </div>
+                <div class="custom-goal-row">
+                  <span>Custom First to:</span>
+                  <input id="createCustomGoal" type="number" min="1" max="999" placeholder="misal 7, 15, 25…">
+                </div>
+              </div>
+              <label>Nama pemain</label>
+              <input id="createName" maxlength="24" placeholder="Masukkan nama kamu" value="Player 1">
+              <button class="primary-btn full" id="createBtn">Create room <span>→</span></button>
+            </div>
+            <div class="entry-card">
+              <div class="entry-icon secondary-icon">↗</div>
+              <h3>Join a room</h3>
+              <p>Sudah punya kode room? Gabung langsung ke pertandingan temanmu.</p>
+              <label>Nama pemain</label>
+              <input id="joinName" maxlength="24" placeholder="Masukkan nama kamu" value="Player 2">
+              <label>Room code</label>
+              <input id="roomCode" class="code-input" maxlength="6" placeholder="CONTOH: A7K2QX">
+              <button class="outline-btn full" id="joinBtn">Join room <span>→</span></button>
+            </div>
+          </div>
+          <div class="privacy-note">♧ &nbsp; Private room · Ribuan soal kuis live (OpenTDB &amp; The Trivia API) · Auto-lanjut game berikutnya</div>
         </div>
       </section>
+
       <section class="screen room-screen hidden" id="roomScreen">
-        <div class="room-layout"><div class="chat-column"><div class="case-heading"><div><div class="case-kicker"><span class="status-dot"></span><span id="roomStatus">WAITING FOR PLAYER</span></div><h1 id="caseTitle">Your investigation room</h1><p id="caseSubtitle">Undang temanmu untuk memulai kasus.</p></div><button class="room-code" id="copyCode"><span>ROOM CODE</span><strong id="roomCodeDisplay">------</strong><small>Copy code ↗</small></button></div>
-          <div class="players-strip" id="playersStrip"></div>
-          <div class="chat-tools-row" id="chatToolsRow"><span class="tools-label">TOOLS</span><button class="tool-btn" id="clueBtn" disabled><span>⌕</span><div><strong>Find a clue</strong><small>Reveal the next evidence</small></div></button><button class="tool-btn" id="accuseBtn" disabled><span>⚑</span><div><strong>Make an accusation</strong><small>Choose who you suspect</small></div></button></div>
-          <div class="chat-feed" id="chatFeed"><div class="empty-chat"><div class="empty-icon">◈</div><h2>Your room is ready.</h2><p>Bagikan kode room kepada temanmu. Game Master akan memandu investigasi setelah kedua pemain bergabung.</p></div></div>
-          <div class="composer-wrap"><div class="composer-tools"><span id="composerHint">Message your teammate or the Game Master</span><span>ENTER ↵</span></div><form class="composer" id="chatForm"><textarea id="chatInput" rows="1" placeholder="Kirim pesan..." maxlength="1200"></textarea><button class="send-btn" type="submit" aria-label="Kirim">↑</button></form><div class="composer-foot">Detective Room can make mistakes. Periksa kembali setiap petunjuk.</div></div>
-        </div><aside class="details-panel"><div class="panel-section"><div class="panel-title">ROOM MEMBERS <span id="memberCount">1/2</span></div><div id="memberList"></div></div><div class="panel-divider"></div><div class="panel-section"><div class="panel-title">CASE FILE</div><div class="case-file"><div class="file-icon">▤</div><div><strong id="fileTitle">No active case</strong><span id="fileSub">Waiting for detectives</span></div></div><p class="panel-description" id="caseDescription">Kasus akan dimulai ketika host menekan tombol Start investigation.</p></div><div class="panel-divider"></div><div class="panel-section"><div class="panel-title">INVESTIGATION TOOLS</div><button class="tool-btn" id="clueBtn" disabled><span>⌕</span><div><strong>Find a clue</strong><small>Reveal the next evidence</small></div><b>→</b></button><button class="tool-btn" id="accuseBtn" disabled><span>⚑</span><div><strong>Make an accusation</strong><small>Choose who you suspect</small></div><b>→</b></button><div class="suspect-list hidden" id="suspectList"><button data-suspect="Maya">Maya <span>Asisten pribadi</span></button><button data-suspect="Raka">Raka <span>Adik korban</span></button><button data-suspect="Dimas">Dimas <span>Rekan bisnis</span></button></div></div><div class="panel-bottom"><div class="secure-icon">♧</div><span>Private room<br><small>Only invited players can join.</small></span></div></aside></div>
-        <div class="lobby-overlay" id="lobbyOverlay"><div class="lobby-card"><div class="lobby-icon">◈</div><p class="eyebrow">YOUR PRIVATE INVESTIGATION</p><h2>Waiting for your partner.</h2><p>Share the room code below. Once your partner joins, you can start the case together.</p><div class="big-code" id="bigCode">------</div><button class="primary-btn full" id="startBtn" disabled>Waiting for second player…</button><button class="text-btn" id="copyCode2">Copy invitation code</button></div></div>
+        <div class="room-layout">
+          <div class="chat-column">
+            <div class="case-heading">
+              <div>
+                <div class="case-kicker"><span class="status-dot"></span><span id="roomStatus">WAITING FOR PLAYER</span></div>
+                <h1 id="caseTitle">Your game room</h1>
+                <p id="caseSubtitle">Undang temanmu untuk memulai permainan.</p>
+              </div>
+              <button class="room-code" id="copyCode"><span>ROOM CODE</span><strong id="roomCodeDisplay">------</strong><small>Copy code ↗</small></button>
+            </div>
+
+            <div class="players-strip" id="playersStrip"></div>
+
+            <!-- Detective Co-op tools row -->
+            <div class="chat-tools-row hidden" id="detectiveToolsRow">
+              <span class="tools-label">TOOLS</span>
+              <button class="tool-btn" id="clueBtn" disabled><span>⌕</span><div><strong>Find a clue</strong><small>Reveal the next evidence</small></div></button>
+              <button class="tool-btn" id="accuseBtn" disabled><span>⚑</span><div><strong>Make an accusation</strong><small>Choose who you suspect</small></div></button>
+            </div>
+
+            <!-- Match Victory / Rematch Banner -->
+            <div class="victory-banner hidden" id="victoryBanner">
+              <div class="victory-copy">
+                <strong id="victoryTitle">👑 Juara Match!</strong>
+                <span id="victorySub">Skor akhir 5 — 3</span>
+              </div>
+              <button class="primary-btn compact" id="rematchBtn">🔄 Main Lagi (Rematch)</button>
+            </div>
+
+            <!-- Auto-next transition banner (shown between games in both modes) -->
+            <div class="next-banner hidden" id="nextBanner">
+              <div class="next-banner-copy">
+                <strong id="nextBannerTitle">Game selesai!</strong>
+                <span id="nextBannerSub">Lanjut otomatis ke game berikutnya...</span>
+              </div>
+              <button class="primary-btn compact" id="nextNowBtn">Lanjut Sekarang →</button>
+            </div>
+
+            <!-- Interactive 1 vs 1 Duel Stage -->
+            <div class="duel-stage hidden" id="duelStage"></div>
+
+            <div class="chat-feed" id="chatFeed">
+              <div class="empty-chat"><div class="empty-icon">◈</div><h2>Your room is ready.</h2><p>Bagikan kode room kepada temanmu. Game Master akan memandu permainan setelah kedua pemain bergabung.</p></div>
+            </div>
+
+            <div class="composer-wrap">
+              <div class="composer-tools"><span id="composerHint">Chat atau jawab langsung di sini</span><span>ENTER ↵</span></div>
+              <form class="composer" id="chatForm">
+                <textarea id="chatInput" rows="1" placeholder="Kirim pesan atau jawaban..." maxlength="1200"></textarea>
+                <button class="send-btn" type="submit" aria-label="Kirim">↑</button>
+              </form>
+              <div class="composer-foot">10 game variatif + Live Quiz Dataset · Otomatis menang saat target skor tercapai.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="lobby-overlay" id="lobbyOverlay">
+          <div class="lobby-card">
+            <button type="button" class="modal-close" id="closeLobbyBtn" title="Keluar dari room" aria-label="Keluar dari room">×</button>
+            <div class="lobby-icon" id="lobbyIcon">⚔️</div>
+            <p class="eyebrow" id="lobbyEyebrow">1 VS 1 MULTIPLAYER ARENA</p>
+            <h2 id="lobbyHeading">Waiting for your opponent.</h2>
+            <p id="lobbyDesc">Bagikan kode room di bawah. Setelah 2 pemain masuk, host bisa langsung memulai seri game variatif.</p>
+            <div class="big-code" id="bigCode">------</div>
+            <div class="lobby-config hidden" id="lobbyConfig">
+              <div class="lobby-mode-switch">
+                <button type="button" class="mode-chip" data-lobby-mode="duel">⚔️ 1 vs 1 Duel</button>
+                <button type="button" class="mode-chip" data-lobby-mode="detective">🔍 Detective Co-op</button>
+              </div>
+              <div class="goal-picker lobby-goals" id="lobbyGoalPicker">
+                <button type="button" class="goal-pill" data-lobby-goal="3">First to 3</button>
+                <button type="button" class="goal-pill" data-lobby-goal="5">First to 5</button>
+                <button type="button" class="goal-pill" data-lobby-goal="10">First to 10</button>
+                <button type="button" class="goal-pill" data-lobby-goal="0">Endless ∞</button>
+              </div>
+              <div class="custom-goal-row lobby-custom-goal" id="lobbyCustomGoalWrap">
+                <span>Custom First to:</span>
+                <input id="lobbyCustomGoal" type="number" min="1" max="999" placeholder="1 - 999">
+                <button type="button" class="chip-btn" id="applyLobbyGoal">Set</button>
+              </div>
+            </div>
+            <button class="primary-btn full" id="startBtn" disabled>Waiting for second player…</button>
+            <button class="text-btn" id="copyCode2">Copy invitation code</button>
+          </div>
+        </div>
       </section>
       <div class="toast" id="toast"></div>
     </main>
   </div>
-  <div class="modal-backdrop hidden" id="privateModal"><div class="modal"><button class="modal-close" id="closePrivate">×</button><div class="modal-icon">◈</div><p class="eyebrow">CONFIDENTIAL EVIDENCE</p><h2 id="privateTitle">Private clue</h2><p id="privateDescription"></p><div class="private-hint" id="privateHint"></div><button class="primary-btn full" id="ackPrivate">Understood</button></div></div>
-  <div class="modal-backdrop hidden" id="confirmModal"><div class="modal"><button class="modal-close" id="closeConfirm">×</button><div class="modal-icon">⚑</div><p class="eyebrow">FINAL DECISION</p><h2>Who is the culprit?</h2><p>Pilih tersangka berdasarkan bukti yang sudah kalian kumpulkan. Kedua pemain harus menuduh orang yang sama untuk menyelesaikan kasus.</p><div class="modal-suspects"><button data-pick="Maya">Maya <span>Asisten pribadi</span></button><button data-pick="Raka">Raka <span>Adik korban</span></button><button data-pick="Dimas">Dimas <span>Rekan bisnis</span></button></div></div></div>
-  <script src="/socket.io/socket.io.js"></script><script src="/app.js"></script>
-</body></html>
+
+  <div class="modal-backdrop hidden" id="privateModal">
+    <div class="modal">
+      <button class="modal-close" id="closePrivate">×</button>
+      <div class="modal-icon">◈</div>
+      <p class="eyebrow">CONFIDENTIAL EVIDENCE</p>
+      <h2 id="privateTitle">Private clue</h2>
+      <p id="privateDescription"></p>
+      <div class="private-hint" id="privateHint"></div>
+      <button class="primary-btn full" id="ackPrivate">Understood</button>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="confirmModal">
+    <div class="modal">
+      <button class="modal-close" id="closeConfirm">×</button>
+      <div class="modal-icon">⚑</div>
+      <p class="eyebrow">FINAL DECISION</p>
+      <h2>Who is the culprit?</h2>
+      <p>Pilih tersangka berdasarkan bukti yang sudah kalian kumpulkan. Kedua pemain harus menuduh orang yang sama untuk menyelesaikan kasus.</p>
+      <div class="modal-suspects" id="modalSuspects"></div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="victoryModal">
+    <div class="modal victory-modal">
+      <div class="modal-icon trophy-icon">👑</div>
+      <p class="eyebrow">MATCH COMPLETE</p>
+      <h2 id="victoryModalTitle">Juara Match!</h2>
+      <p id="victoryModalSub">Skor akhir 3 — 1</p>
+      <label class="modal-label">Pilih target untuk Rematch:</label>
+      <div class="goal-picker" id="rematchGoalPicker">
+        <button type="button" class="goal-pill" data-rematch-goal="3">First to 3</button>
+        <button type="button" class="goal-pill active" data-rematch-goal="5">First to 5</button>
+        <button type="button" class="goal-pill" data-rematch-goal="10">First to 10</button>
+        <button type="button" class="goal-pill" data-rematch-goal="0">Endless ∞</button>
+      </div>
+      <div class="custom-goal-row">
+        <span>Custom First to:</span>
+        <input id="rematchCustomGoal" type="number" min="1" max="999" placeholder="misal 7, 15, 25…">
+      </div>
+      <button class="primary-btn full" id="victoryRematchBtn">🔄 Main Lagi (Rematch) →</button>
+      <button class="text-btn" id="closeVictoryModal">Lihat riwayat chat</button>
+    </div>
+  </div>
+
+  <!-- Interactive Spotlight Guided Tour -->
+  <div class="tour-layer hidden" id="tourLayer" aria-live="polite">
+    <div class="tour-spotlight" id="tourSpotlight">
+      <div class="tour-pointer" id="tourPointer">👇</div>
+    </div>
+    <div class="tour-card" id="tourCard">
+      <div class="tour-card-head">
+        <span class="tour-step-badge" id="tourStepBadge">LANGKAH 1 / 5</span>
+        <button type="button" class="tour-close" id="tourClose" aria-label="Tutup panduan">×</button>
+      </div>
+      <div class="tour-title-row">
+        <span class="tour-icon" id="tourIcon">⚔️</span>
+        <h3 id="tourTitle">Pilih Mode Permainan</h3>
+      </div>
+      <p id="tourBody">Pilih mode permainan yang kamu inginkan.</p>
+      <div class="tour-dots" id="tourDots"></div>
+      <div class="tour-actions">
+        <button type="button" class="outline-btn compact-nav" id="tourPrev">← Kembali</button>
+        <button type="button" class="primary-btn compact-nav" id="tourNext">Lanjut →</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/app.js?v=5"></script>
+</body>
+</html>
