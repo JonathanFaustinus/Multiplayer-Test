@@ -1,12 +1,12 @@
 # Detective Room Multiplayer
 
-A two-player, real-time detective mystery web game with a ChatGPT-inspired chat interface.
+A real-time multiplayer party & detective web game (2 to 8 players per room) with a ChatGPT-inspired chat interface.
 
 ## Features
 - Create a private room and share its 6-character invite code.
 - Join from another phone, tablet, or computer.
 - **Two multiplayer modes**:
-  - **1 vs 1 Duel Arena**: 5 varied head-to-head games in a continuous series (**Tebak Kata Cepat**, **Suit Taktis 1v1**, **Duel Kuis Kilat**, **Tebak Angka Rahasia**, and **Duel Deduksi Cepat**) with live scoreboard and automatic transition to the next game when one finishes.
+  - **1 vs 1 Duel Arena**: 19 varied randomized head-to-head games powered by 8 live external datasets & procedural generators (10,000++ unique questions: Trivia API, OpenTDB, FlagCDN 248 flags, CountriesNow Capitals & 11,000+ Population duels, PokéAPI 1,025 Pokémon, TheMealDB 270+ dishes, Wikipedia ID 600,000+ articles, 500,000+ Odd-One-Out, 100,000+ Memory Flash, Visual Colors, Word Scrambles, Emoji, Infinite Math, 10s Word Chain Bomb, RPS, Estimate, Who Am I, and Mini-Deduction) with custom First-to-N Game Wins and automatic transition.
   - **Detective Co-op**: 3 distinct mystery cases with private clues, shared evidence reveals, two-player accusation flow, and automatic transition to the next case.
 - Live shared chat using Socket.IO.
 - Responsive ChatGPT-inspired layout for desktop and mobile.

@@ -187,6 +187,34 @@
 /* Flag Quiz & Victory Modal & Win Stars */
 .flag-display{display:grid;place-items:center;background:#1b1b1b;border:1px solid #3a3a3a;border-radius:10px;padding:8px;margin-bottom:8px}
 .flag-display img{height:68px;width:auto;max-width:100%;border-radius:5px;box-shadow:0 4px 14px #0006;object-fit:contain}
+.meal-row{display:flex;align-items:center;gap:12px;background:#1f1f1f;border:1px solid #3a3a3a;border-radius:10px;padding:8px 10px;margin-bottom:8px}
+.meal-thumb{width:64px;height:64px;border-radius:8px;object-fit:cover;flex-shrink:0}
+.color-swatch{height:58px;border-radius:10px;border:1px solid rgba(255,255,255,.22);display:grid;place-items:center;margin-bottom:8px}
+.color-swatch span{background:rgba(0,0,0,.55);color:#fff;font:700 11px var(--display);letter-spacing:1px;padding:3px 10px;border-radius:20px}
+
+/* Multi-player (3-8 players) compact leaderboard & lobby pills */
+.lobby-players{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin:10px 0 4px}
+.lobby-player-pill{background:#1c1c1c;border:1px solid #444;border-radius:20px;padding:3px 10px;font-size:10px;color:#ddd}
+.multi-board{width:100%;background:#262626;border:1px solid #3c3c3c;border-radius:12px;padding:7px 11px}
+.multi-meta{display:flex;justify-content:space-between;font-size:9px;letter-spacing:.7px;color:#9b9b9b;text-transform:uppercase;margin-bottom:6px;font-weight:700}
+.multi-chips{display:flex;flex-wrap:wrap;gap:6px}
+.rank-chip{display:flex;align-items:center;gap:6px;background:#1d1d1d;border:1px solid #3a3a3a;border-radius:20px;padding:4px 9px;font-size:11px;color:#ddd}
+.rank-chip.me{border-color:#eee;background:#2f2f2f;color:#fff}
+.rank-pos{font-size:11px}
+.rank-name{max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.rank-score{color:#fae5a5;font-family:var(--display);font-size:11px}
+.rank-round{color:#9ad2ab;font-size:10px}
+
+/* Stroop, Emoji Grid, Stopwatch & Reaction Skill Stages (compact, matches dark UI) */
+.stroop-box{font:800 32px var(--display);letter-spacing:3px;text-align:center;background:#1b1b1b;border:1px solid #3c3c3c;border-radius:10px;padding:12px 10px;margin-bottom:8px}
+.emoji-grid-box{font-size:19px;line-height:1.55;letter-spacing:3px;text-align:center;background:#1b1b1b;border:1px solid #3c3c3c;border-radius:10px;padding:9px 10px;margin-bottom:8px;word-spacing:4px}
+.skill-panel{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#1e1e1e;border:1px solid #3e3e3e;border-radius:12px;padding:10px 14px}
+.stopwatch-readout{font:800 26px var(--display);letter-spacing:1px;color:#fae5a5}
+.skill-btn{margin-top:0;padding:0 20px;height:38px}
+.reaction-pad{width:100%;height:68px;border-radius:12px;border:1px solid #484848;font:700 16px var(--display);letter-spacing:.6px;cursor:pointer;transition:background .12s,transform .08s}
+.reaction-pad.wait{background:#472222;border-color:#7d3636;color:#ffd2d2}
+.reaction-pad.go{background:#1f5132;border-color:#5ec483;color:#e6ffef;transform:scale(1.01)}
+.reaction-pad:disabled{opacity:.55;cursor:not-allowed}
 .win-stars{display:block;font-size:10px;letter-spacing:2px;color:#f4d378;margin-top:1px}
 .score-player.right>div{text-align:right}
 .victory-modal{text-align:center;border-color:#8a7340}

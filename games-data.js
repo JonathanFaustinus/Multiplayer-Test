@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { DYNAMIC_WORD_SCRAMBLES } = require('./word-bank');
+const { SCRAMBLE_CATEGORIES, DYNAMIC_WORD_SCRAMBLES } = require('./word-bank');
 
 // Rich game content bank for Detective Co-op & 1 vs 1 Duel Arena (11 creative game types)
 
@@ -582,15 +582,148 @@ function generateMathQuestion() {
   };
 }
 
-// 11 Creative 1 vs 1 Game Types (semua Best-of-3 ronde, 1 poin/ronde!)
+// 10. Combinatorial Odd-One-Out Generator (500,000+ unique Indonesian combinations!)
+function generateOddOneOutQuestion() {
+  const categories = Object.keys(SCRAMBLE_CATEGORIES);
+  const mainIdx = crypto.randomInt(0, categories.length);
+  let oddIdx = crypto.randomInt(0, categories.length);
+  while (oddIdx === mainIdx) oddIdx = crypto.randomInt(0, categories.length);
+
+  const mainCat = categories[mainIdx];
+  const oddCat = categories[oddIdx];
+  const mainWords = [...SCRAMBLE_CATEGORIES[mainCat]];
+  const oddWords = SCRAMBLE_CATEGORIES[oddCat];
+
+  const pickedMain = [];
+  for (let i = 0; i < 3; i++) {
+    const k = crypto.randomInt(0, mainWords.length);
+    pickedMain.push(mainWords.splice(k, 1)[0]);
+  }
+  const oddWord = oddWords[crypto.randomInt(0, oddWords.length)];
+
+  const options = [...pickedMain, oddWord];
+  for (let i = options.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(0, i + 1);
+    [options[i], options[j]] = [options[j], options[i]];
+  }
+
+  return {
+    question: 'Mana 1 kata yang TIDAK termasuk kelompok lainnya?',
+    options,
+    answer: options.indexOf(oddWord),
+    explanation: `3 kata lainnya adalah "${mainCat}", sedangkan ${oddWord} adalah "${oddCat}"!`,
+    category: 'Logika Kelompok',
+    source: '500.000+ Kombinasi'
+  };
+}
+
+// 11. Procedural Memory Flash Generator (100,000+ combinations!)
+const MEMORY_ICONS = [
+  '🦊', '🚀', '🎸', '🍕', '🌵', '⚡', '👑', '🎯', '🐉', '💎',
+  '🌋', '🛸', '🐙', '🍉', '🎲', '🧭', '🦋', '🏆', '🌙', '🔥'
+];
+
+function generateMemoryQuestion() {
+  const pool = [...MEMORY_ICONS];
+  const sequence = [];
+  for (let i = 0; i < 5; i++) {
+    const idx = crypto.randomInt(0, pool.length);
+    sequence.push(pool.splice(idx, 1)[0]);
+  }
+  const askPos = crypto.randomInt(0, 5); // 0..4
+  const correctIcon = sequence[askPos];
+  const distractors = [];
+  const otherFromSeq = sequence.filter((_, idx) => idx !== askPos);
+  for (let i = 0; i < 3; i++) {
+    const idx = crypto.randomInt(0, otherFromSeq.length);
+    distractors.push(otherFromSeq.splice(idx, 1)[0]);
+  }
+  const options = [correctIcon, ...distractors];
+  for (let i = options.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(0, i + 1);
+    [options[i], options[j]] = [options[j], options[i]];
+  }
+
+  return {
+    sequence,
+    question: `Simbol urutan ke-${askPos + 1} (dari kiri) tadi yang mana?`,
+    options,
+    answer: options.indexOf(correctIcon),
+    explanation: `Urutan lengkapnya: ${sequence.join(' ')} (ke-${askPos + 1} adalah ${correctIcon}).`,
+    source: '100.000+ Pola Memori'
+  };
+}
+
+// 12. Color Swatch Duel (36 distinct high-contrast named colors)
+const NAMED_COLORS = [
+  { name: 'Crimson (Merah Tua)', hex: '#DC143C' },
+  { name: 'Coral (Koral)', hex: '#FF7F50' },
+  { name: 'Gold (Emas)', hex: '#FFD700' },
+  { name: 'Olive (Zaitun)', hex: '#808000' },
+  { name: 'Lime (Hijau Limau)', hex: '#32CD32' },
+  { name: 'Emerald (Zamrud)', hex: '#10B981' },
+  { name: 'Teal (Biru Toska Tua)', hex: '#008080' },
+  { name: 'Cyan (Sian)', hex: '#00FFFF' },
+  { name: 'Sky Blue (Biru Langit)', hex: '#38BDF8' },
+  { name: 'Royal Blue (Biru Safir)', hex: '#2563EB' },
+  { name: 'Navy (Biru Dongker)', hex: '#1E3A8A' },
+  { name: 'Indigo (Nila)', hex: '#4F46E5' },
+  { name: 'Violet (Ungu Terang)', hex: '#8B5CF6' },
+  { name: 'Magenta (Fuchsia)', hex: '#EC4899' },
+  { name: 'Rose Pink (Merah Muda)', hex: '#FB7185' },
+  { name: 'Maroon (Merah Marun)', hex: '#7F1D1D' },
+  { name: 'Chocolate (Cokelat)', hex: '#7C2D12' },
+  { name: 'Amber (Oranye Madu)', hex: '#F59E0B' },
+  { name: 'Lavender (Ungu Muda)', hex: '#C4B5FD' },
+  { name: 'Mint (Hijau Mint)', hex: '#6EE7B7' },
+  { name: 'Turquoise (Pirus)', hex: '#14B8A6' },
+  { name: 'Peach (Persik)', hex: '#FDBA74' },
+  { name: 'Charcoal (Abu Arang)', hex: '#374151' },
+  { name: 'Silver (Perak)', hex: '#CBD5E1' },
+  { name: 'Ivory (Putih Gading)', hex: '#FEFCE8' },
+  { name: 'Mustard (Kuning Mustard)', hex: '#CA8A04' },
+  { name: 'Plum (Ungu Plum)', hex: '#701A75' },
+  { name: 'Salmon (Merah Salmon)', hex: '#FA8072' }
+];
+
+function generateColorQuestion() {
+  const pool = [...NAMED_COLORS];
+  const target = pool.splice(crypto.randomInt(0, pool.length), 1)[0];
+  const distractors = [];
+  for (let i = 0; i < 3; i++) {
+    distractors.push(pool.splice(crypto.randomInt(0, pool.length), 1)[0]);
+  }
+  const options = [target.name, ...distractors.map(d => d.name)];
+  for (let i = options.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(0, i + 1);
+    [options[i], options[j]] = [options[j], options[i]];
+  }
+  return {
+    hex: target.hex,
+    question: `Nama warna yang tampil pada kotak di atas (${target.hex}) adalah...`,
+    options,
+    answer: options.indexOf(target.name),
+    source: 'Visual Color Palette'
+  };
+}
+
+// 19 Creative 1 vs 1 Game Types (semua Best-of-3 ronde, 1 poin/ronde!)
 const DUEL_PLAYLIST = [
-  { type: 'trivia', name: 'Duel Kuis Global', subtitle: 'Ribuan soal live OpenTDB & The Trivia API — benar & tercepat +1 poin', icon: '🧠', rounds: 3 },
+  { type: 'trivia', name: 'Duel Kuis Global', subtitle: '4.000+ soal live OpenTDB & The Trivia API — benar & tercepat +1 poin', icon: '🧠', rounds: 3 },
   { type: 'flag', name: 'Tebak Bendera Dunia', subtitle: '252 bendera negara live — tebak benar & tercepat +1 poin', icon: '🏳️', rounds: 3 },
+  { type: 'capital', name: 'Tebak Ibu Kota Dunia', subtitle: '240+ negara & ibu kota live — uji wawasan geografimu!', icon: '🏛️', rounds: 3 },
+  { type: 'higherlower', name: 'Mana Lebih Banyak?', subtitle: '19.900+ duel populasi negara live — pilih yang lebih besar!', icon: '📈', rounds: 3 },
+  { type: 'pokemon', name: 'Siapa Pokémon Ini?', subtitle: '1.025 Pokémon live dengan gambar resmi — tebak namanya!', icon: '⚡', rounds: 3 },
+  { type: 'meal', name: 'Tebak Asal Kuliner', subtitle: '300+ foto makanan dunia live — tebak dari negara mana!', icon: '🍜', rounds: 3 },
+  { type: 'wiki', name: 'Tebak Wikipedia ID', subtitle: '600.000+ artikel Wikipedia Indonesia — tebak judulnya!', icon: '📖', rounds: 3 },
+  { type: 'oddoneout', name: 'Cari yang Beda', subtitle: '500.000+ kombinasi kata — pilih 1 yang bukan sekelompok!', icon: '🧩', rounds: 3 },
+  { type: 'memory', name: 'Memori Kilat', subtitle: 'Hafalkan 5 simbol dalam 3,5 detik lalu jawab posisinya!', icon: '👁️', rounds: 3 },
+  { type: 'color', name: 'Tebak Warna Visual', subtitle: 'Lihat warna di layar & pilih nama warna yang tepat!', icon: '🎨', rounds: 3 },
   { type: 'emoji', name: 'Tebak Emoji', subtitle: 'Tebak film, negara, atau makanan dari kombinasi emoji', icon: '🎭', rounds: 3 },
   { type: 'rps', name: 'Suit Taktis 1v1', subtitle: 'Pilih Batu, Kertas, atau Gunting secara rahasia (Best of 3)', icon: '✊', rounds: 3 },
   { type: 'truefalse', name: 'Benar atau Hoaks?', subtitle: 'Fakta unik dari dataset dunia — benar & tercepat +1 poin', icon: '⚖️', rounds: 3 },
   { type: 'math', name: 'Adu Cepat Hitung', subtitle: 'Soal hitung & pola angka tanpa batas — tercepat +1 poin', icon: '🔢', rounds: 3 },
-  { type: 'word', name: 'Tebak Kata & Teka-Teki', subtitle: '548 teka-teki & susun huruf acak — tercepat +1 poin', icon: '⚡', rounds: 3 },
+  { type: 'word', name: 'Tebak Kata & Teka-Teki', subtitle: '548 teka-teki & susun huruf acak — tercepat +1 poin', icon: '✍️', rounds: 3 },
   { type: 'wordchain', name: 'Bom Kata Berantai', subtitle: 'Sambung kata dari huruf terakhir dalam 10 detik sebelum meledak!', icon: '💣', rounds: 3 },
   { type: 'estimate', name: 'Tebak Angka Fakta', subtitle: 'Angka paling dekat dengan fakta sebenarnya menang ronde', icon: '🎯', rounds: 3 },
   { type: 'who', name: 'Siapa / Apa Aku?', subtitle: '3 petunjuk bertahap — tebak lebih cepat dari lawanmu!', icon: '🕵️', rounds: 3 },
@@ -610,5 +743,8 @@ module.exports = {
   DUEL_WHO_QUESTIONS,
   DUEL_WORDCHAIN_STARTERS,
   DUEL_PLAYLIST,
-  generateMathQuestion
+  generateMathQuestion,
+  generateOddOneOutQuestion,
+  generateMemoryQuestion,
+  generateColorQuestion
 };

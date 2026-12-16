@@ -109,6 +109,7 @@ function buildScrambleQuestions() {
 const DYNAMIC_WORD_SCRAMBLES = buildScrambleQuestions();
 
 module.exports = {
+  SCRAMBLE_CATEGORIES,
   DYNAMIC_WORD_SCRAMBLES,
   scrambleWord
 };

@@ -2,21 +2,21 @@
 <html lang="id">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#212121"><title>Game Room 1v1 &amp; Detective</title>
+  <meta name="theme-color" content="#212121"><title>Game Room Multiplayer (2-8 Players)</title>
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/style.css?v=5">
+  <link rel="stylesheet" href="/style.css?v=8">
 </head>
 <body>
   <div class="app-shell">
     <aside class="sidebar" id="sidebar">
-      <div class="side-top"><div class="brand-mark">◈</div><span class="brand-name">Game Room 1v1</span><button class="icon-btn mobile-only" id="closeSidebar" aria-label="Tutup">×</button></div>
+      <div class="side-top"><div class="brand-mark">◈</div><span class="brand-name">Game Room</span><button class="icon-btn mobile-only" id="closeSidebar" aria-label="Tutup">×</button></div>
       <button class="new-room" id="newRoomBtn"><span>＋</span> New game room</button>
       <div class="side-label">GAME MODES</div>
       <div class="side-link active" id="sideCurrentRoom"><span>▤</span> Current room</div>
-      <div class="side-link muted"><span>⚔</span> 1 vs 1 Duel <small>11 games</small></div>
-      <div class="side-link muted"><span>🌍</span> Live Quiz API <small>∞ soal</small></div>
-      <div class="side-link muted"><span>⌕</span> Detective Co-op <small>4 cases</small></div>
+      <div class="side-link muted"><span>⚔</span> Party Arena <small>128 games</small></div>
+      <div class="side-link muted"><span>🌍</span> Live Dataset <small>10rb+ soal</small></div>
+      <div class="side-link muted"><span>⌕</span> Detective Co-op <small>2-8 player</small></div>
       <div class="side-spacer"></div>
       <div class="profile"><div class="avatar" id="profileAvatar">P</div><div class="profile-copy"><strong id="profileName">Player</strong><span id="profileRole">Multiplayer account</span></div><span class="more">···</span></div>
     </aside>
@@ -34,9 +34,9 @@
       <section class="screen welcome-screen" id="welcomeScreen">
         <div class="welcome-content">
           <div class="hero-symbol">◈</div>
-          <p class="eyebrow">10 CREATIVE 1 VS 1 GAMES · LIVE QUIZ DATASET · CO-OP MYSTERY</p>
-          <h1>Play head-to-head.<br><span>Never the same round twice.</span></h1>
-          <p class="welcome-desc">10 jenis game 1 vs 1 variatif (Kuis Global API, Tebak Emoji, Bom Kata 10 Detik, Benar/Hoaks, Hitung Cepat, Suit 2×, Siapa Aku, Tebak Angka, Deduksi) dengan sistem Best-of atau Endless!</p>
+          <p class="eyebrow">2–8 PLAYER MULTIPLAYER · 128 VARIED GAMES · 10.000+ LIVE DATASET</p>
+          <h1>Play with friends.<br><span>Never the same round twice.</span></h1>
+          <p class="welcome-desc">Main bareng 2 hingga 8 pemain real-time! 128 jenis game variatif acak (Kuis Global, Bendera, Ibu Kota, Populasi, Pokémon, Kuliner, Wikipedia ID, Refleks Hijau, Stopwatch, Stroop, Memori, Sandi Caesar, Bom Kata, Suit, Hitung ∞, Deduksi)!</p>
           <div class="entry-grid">
             <div class="entry-card">
               <div class="entry-icon">＋</div>
@@ -44,8 +44,8 @@
               <p>Pilih mode game dan target kemenangan, lalu undang lawanmu.</p>
               <label>Pilih mode permainan</label>
               <div class="mode-picker" id="createModePicker">
-                <button type="button" class="mode-pill active" data-mode="duel">⚔️ 1 vs 1 Duel<small>11 game acak + Live API</small></button>
-                <button type="button" class="mode-pill" data-mode="detective">🔍 Detective Co-op<small>4 kasus misteri</small></button>
+                <button type="button" class="mode-pill active" data-mode="duel">⚔️ Arena Duel<small>2–8 pemain · 128 game acak</small></button>
+                <button type="button" class="mode-pill" data-mode="detective">🔍 Detective Co-op<small>2–8 pemain · 4 kasus</small></button>
               </div>
               <div id="createTargetWrap">
                 <label>Target skor kemenangan (First to)</label>
@@ -75,7 +75,7 @@
               <button class="outline-btn full" id="joinBtn">Join room <span>→</span></button>
             </div>
           </div>
-          <div class="privacy-note">♧ &nbsp; Private room · Ribuan soal kuis live (OpenTDB &amp; The Trivia API) · Auto-lanjut game berikutnya</div>
+          <div class="privacy-note">♧ &nbsp; Private room · 2–8 pemain real-time · 10.000+ soal live · Auto-lanjut game berikutnya</div>
         </div>
       </section>
 
@@ -144,9 +144,10 @@
             <h2 id="lobbyHeading">Waiting for your opponent.</h2>
             <p id="lobbyDesc">Bagikan kode room di bawah. Setelah 2 pemain masuk, host bisa langsung memulai seri game variatif.</p>
             <div class="big-code" id="bigCode">------</div>
+            <div class="lobby-players" id="lobbyPlayers"></div>
             <div class="lobby-config hidden" id="lobbyConfig">
               <div class="lobby-mode-switch">
-                <button type="button" class="mode-chip" data-lobby-mode="duel">⚔️ 1 vs 1 Duel</button>
+                <button type="button" class="mode-chip" data-lobby-mode="duel">⚔️ Arena Duel</button>
                 <button type="button" class="mode-chip" data-lobby-mode="detective">🔍 Detective Co-op</button>
               </div>
               <div class="goal-picker lobby-goals" id="lobbyGoalPicker">
@@ -188,7 +189,7 @@
       <div class="modal-icon">⚑</div>
       <p class="eyebrow">FINAL DECISION</p>
       <h2>Who is the culprit?</h2>
-      <p>Pilih tersangka berdasarkan bukti yang sudah kalian kumpulkan. Kedua pemain harus menuduh orang yang sama untuk menyelesaikan kasus.</p>
+      <p>Pilih tersangka berdasarkan bukti yang sudah kalian kumpulkan. Semua detective harus menuduh orang yang sama untuk menyelesaikan kasus.</p>
       <div class="modal-suspects" id="modalSuspects"></div>
     </div>
   </div>
@@ -239,6 +240,6 @@
   </div>
 
   <script src="/socket.io/socket.io.js"></script>
-  <script src="/app.js?v=5"></script>
+  <script src="/app.js?v=8"></script>
 </body>
 </html>

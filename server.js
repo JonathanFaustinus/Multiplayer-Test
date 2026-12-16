@@ -3,26 +3,9 @@ const http = require('http');
 const { Server } = require('socket.io');
 const path = require('path');
 const crypto = require('crypto');
-const {
-  DETECTIVE_CASES,
-  DUEL_WORD_QUESTIONS,
-  DUEL_EMOJI_QUESTIONS,
-  DUEL_TRIVIA_QUESTIONS,
-  DUEL_TRUEFALSE_QUESTIONS,
-  DUEL_ESTIMATION_QUESTIONS,
-  DUEL_MINI_MYSTERIES,
-  DUEL_WHO_QUESTIONS,
-  DUEL_WORDCHAIN_STARTERS,
-  DUEL_PLAYLIST,
-  generateMathQuestion
-} = require('./games-data');
-const { scrambleWord } = require('./word-bank');
-const {
-  getLiveTriviaQuestion,
-  getLiveBooleanQuestion,
-  getLiveFlagQuestion,
-  warmUpDatasets
-} = require('./quiz-provider');
+const { DETECTIVE_CASES } = require('./games-data');
+const { GAME_CATALOG } = require('./game-catalog');
+const { warmUpDatasets } = require('./quiz-provider');
 
 const app = express();
 const server = http.createServer(app);
@@ -36,11 +19,12 @@ app.use((req, res, next) => {
   next();
 });
 app.use(express.static(path.join(__dirname, 'public')));
-app.get('/health', (_req, res) => res.json({ ok: true }));
+app.get('/health', (_req, res) => res.json({ ok: true, games: GAME_CATALOG.length }));
 
 warmUpDatasets();
 
 const rooms = new Map();
+const MAX_PLAYERS = 8;
 
 function code() {
   return crypto.randomBytes(3).toString('hex').toUpperCase();
@@ -71,40 +55,28 @@ function shuffleIndices(length, avoidFirst = -1) {
 function getPlaylistIndexForStep(room, step) {
   while (room.playlistOrder.length <= step + 1) {
     const last = room.playlistOrder.length ? room.playlistOrder[room.playlistOrder.length - 1] : -1;
-    room.playlistOrder.push(...shuffleIndices(DUEL_PLAYLIST.length, last));
+    room.playlistOrder.push(...shuffleIndices(GAME_CATALOG.length, last));
   }
   return room.playlistOrder[step];
 }
 
-function pickNextFromBank(room, bankKey, bank) {
-  if (!room.usedBank[bankKey] || room.usedBank[bankKey].length >= bank.length) {
-    room.usedBank[bankKey] = [];
-  }
-  const available = bank
-    .map((item, idx) => ({ item, idx }))
-    .filter(({ idx }) => !room.usedBank[bankKey].includes(idx));
-  const chosen = available[crypto.randomInt(0, available.length)];
-  room.usedBank[bankKey].push(chosen.idx);
-  return chosen.item;
+function getActivePlayers(room) {
+  const online = room.players.filter(p => p.online);
+  return online.length >= 2 ? online : room.players;
+}
+
+function getSkipThreshold(room) {
+  const count = getActivePlayers(room).length;
+  return Math.max(2, Math.ceil(count / 2));
 }
 
 function clearRoomTimers(room) {
-  if (room.nextGameTimer) {
-    clearTimeout(room.nextGameTimer);
-    room.nextGameTimer = null;
-  }
-  if (room.roundTimer) {
-    clearTimeout(room.roundTimer);
-    room.roundTimer = null;
-  }
-  if (room.bombTimer) {
-    clearTimeout(room.bombTimer);
-    room.bombTimer = null;
-  }
-  if (room.clueTimer) {
-    clearTimeout(room.clueTimer);
-    room.clueTimer = null;
-  }
+  ['nextGameTimer', 'roundTimer', 'bombTimer', 'clueTimer'].forEach(k => {
+    if (room[k]) {
+      clearTimeout(room[k]);
+      room[k] = null;
+    }
+  });
   room.nextGameAt = null;
 }
 
@@ -131,17 +103,17 @@ function sanitizeGame(room) {
     };
   }
 
-  // Duel 1 vs 1 mode
-  const meta = DUEL_PLAYLIST[g.playlistIndex];
-  const nextPlaylistIdx = getPlaylistIndexForStep(room, g.playlistStep + 1);
-  const nextMeta = DUEL_PLAYLIST[nextPlaylistIdx];
+  const meta = GAME_CATALOG[g.playlistIndex];
+  const nextMeta = GAME_CATALOG[getPlaylistIndexForStep(room, g.playlistStep + 1)];
+  const q = g.currentQuestion;
 
   const base = {
     mode: 'duel',
     type: g.type,
+    engine: g.engine,
     gameNumber: room.gameNumber,
     playlistStep: g.playlistStep,
-    totalTypes: DUEL_PLAYLIST.length,
+    totalTypes: GAME_CATALOG.length,
     title: meta.name,
     subtitle: meta.subtitle,
     icon: meta.icon,
@@ -152,30 +124,56 @@ function sanitizeGame(room) {
     roundResolved: g.roundResolved,
     lastRoundSummary: g.lastRoundSummary || null,
     submittedIds: Object.keys(g.submissions || {}),
+    requiredSubmissions: getActivePlayers(room).length,
     skipVotes: g.skipVotes || [],
+    skipRequired: getSkipThreshold(room),
     nextTitle: nextMeta.name,
     nextIcon: nextMeta.icon
   };
 
-  if (g.type === 'word' && g.currentQuestion) {
+  if (g.engine === 'choice' && q) {
     base.stage = {
-      prompt: g.currentQuestion.prompt,
-      hint: g.hintShown ? g.currentQuestion.hint : null,
-      hintAvailable: !g.hintShown && !g.roundResolved
+      visualType: q.visualType || 'text',
+      question: q.question,
+      options: q.options,
+      category: q.category || meta.name,
+      source: q.source || 'Live Dataset',
+      imageUrl: q.imageUrl || null,
+      dishName: q.dishName || null,
+      hex: q.hex || null,
+      stroopWord: q.stroopWord || null,
+      stroopHex: q.stroopHex || null,
+      emojiGrid: q.emojiGrid || null,
+      clues: q.clues || null,
+      sequence: q.sequence || null,
+      revealUntil: g.memoryRevealUntil || null,
+      correctIndex: g.roundResolved ? q.answer : null
     };
-  } else if (g.type === 'emoji' && g.currentQuestion) {
+  } else if (g.engine === 'truefalse' && q) {
     base.stage = {
-      emoji: g.currentQuestion.emoji,
-      category: g.currentQuestion.category,
-      hint: g.hintShown ? g.currentQuestion.hint : null,
-      hintAvailable: !g.hintShown && !g.roundResolved
+      statement: q.statement,
+      category: q.category || 'Fakta',
+      source: q.source || 'Live Dataset',
+      correctAnswer: g.roundResolved ? q.answer : null,
+      explanation: g.roundResolved ? q.explanation : null
     };
-  } else if (g.type === 'math' && g.currentQuestion) {
+  } else if (g.engine === 'text' && q) {
     base.stage = {
-      prompt: g.currentQuestion.prompt,
-      category: g.currentQuestion.category
+      visualType: q.visualType || 'word',
+      prompt: q.prompt,
+      emoji: q.emoji || null,
+      category: q.category || meta.name,
+      clues: q.visualType === 'who' ? q.clues.slice(0, g.clueLevel || 1) : null,
+      clueLevel: g.clueLevel || 1,
+      hint: g.hintShown ? q.hint : null,
+      hintAvailable: Boolean(q.hint) && !g.hintShown && !g.roundResolved
     };
-  } else if (g.type === 'rps') {
+  } else if (g.engine === 'math' && q) {
+    base.stage = {
+      prompt: q.prompt,
+      category: q.category || meta.name
+    };
+  } else if (g.engine === 'rps') {
     base.stage = {
       choices: [
         { id: 'batu', label: 'Batu', emoji: '✊' },
@@ -184,47 +182,15 @@ function sanitizeGame(room) {
       ],
       revealedChoices: g.roundResolved ? g.submissions : null
     };
-  } else if (g.type === 'trivia' && g.currentQuestion) {
+  } else if (g.engine === 'estimate' && q) {
     base.stage = {
-      question: g.currentQuestion.question,
-      options: g.currentQuestion.options,
-      category: g.currentQuestion.category || 'Umum',
-      source: g.currentQuestion.source || 'Soal Lokal',
-      correctIndex: g.roundResolved ? g.currentQuestion.answer : null
+      prompt: q.prompt,
+      unit: q.unit,
+      min: q.min,
+      max: q.max,
+      target: g.roundResolved ? q.target : null
     };
-  } else if (g.type === 'flag' && g.currentQuestion) {
-    base.stage = {
-      flagUrl: g.currentQuestion.flagUrl,
-      options: g.currentQuestion.options,
-      source: g.currentQuestion.source || 'FlagCDN',
-      correctIndex: g.roundResolved ? g.currentQuestion.answer : null
-    };
-  } else if (g.type === 'truefalse' && g.currentQuestion) {
-    base.stage = {
-      statement: g.currentQuestion.statement,
-      category: g.currentQuestion.category || 'Fakta',
-      source: g.currentQuestion.source || 'Soal Lokal',
-      correctAnswer: g.roundResolved ? g.currentQuestion.answer : null,
-      explanation: g.roundResolved ? g.currentQuestion.explanation : null
-    };
-  } else if (g.type === 'estimate' && g.currentQuestion) {
-    base.stage = {
-      prompt: g.currentQuestion.prompt,
-      unit: g.currentQuestion.unit,
-      min: g.currentQuestion.min,
-      max: g.currentQuestion.max,
-      target: g.roundResolved ? g.currentQuestion.target : null
-    };
-  } else if (g.type === 'deduction' && g.currentQuestion) {
-    base.stage = {
-      caseTitle: g.currentQuestion.title,
-      story: g.currentQuestion.story,
-      clues: g.currentQuestion.clues,
-      suspects: g.currentQuestion.suspects,
-      culpritIndex: g.roundResolved ? g.currentQuestion.culprit : null,
-      explanation: g.roundResolved ? g.currentQuestion.explanation : null
-    };
-  } else if (g.type === 'wordchain') {
+  } else if (g.engine === 'wordchain') {
     base.stage = {
       currentWord: g.currentWord,
       requiredLetter: g.requiredLetter,
@@ -232,11 +198,15 @@ function sanitizeGame(room) {
       turnDeadline: g.turnDeadline,
       chainHistory: (g.chainHistory || []).slice(-8)
     };
-  } else if (g.type === 'who' && g.currentQuestion) {
+  } else if (g.engine === 'stopwatch' && q) {
     base.stage = {
-      category: g.currentQuestion.category,
-      clues: g.currentQuestion.clues.slice(0, g.clueLevel || 1),
-      clueLevel: g.clueLevel || 1
+      targetSec: q.targetSec,
+      startedAt: g.roundStartedAt
+    };
+  } else if (g.engine === 'reaction' && q) {
+    base.stage = {
+      greenAt: g.reactionGreenAt,
+      startedAt: g.roundStartedAt
     };
   }
 
@@ -245,7 +215,9 @@ function sanitizeGame(room) {
 
 function publicRoom(room) {
   return {
-    serverVersion: 5,
+    serverVersion: 8,
+    maxPlayers: MAX_PLAYERS,
+    totalCatalogGames: GAME_CATALOG.length,
     code: room.code,
     hostId: room.hostId,
     mode: room.mode,
@@ -310,7 +282,7 @@ function startDetectiveCase(room, caseIndex) {
   );
 
   room.players.forEach((p, i) => {
-    const clue = activeCase.clues.find(c => c.owner === i) || activeCase.clues[i];
+    const clue = activeCase.clues.find(c => c.owner === i) || activeCase.clues[i % activeCase.clues.length];
     if (clue) {
       io.to(p.id).emit('game:private-clue', {
         title: clue.title,
@@ -332,59 +304,18 @@ function scheduleNextGame(room, delayMs = 5000) {
     room.nextGameAt = null;
     if (!rooms.has(room.code) || room.players.length < 2) return;
     if (room.mode === 'detective') {
-      const nextIdx = room.game ? room.game.caseIndex + 1 : 0;
-      startDetectiveCase(room, nextIdx);
+      startDetectiveCase(room, room.game ? room.game.caseIndex + 1 : 0);
     } else {
-      const nextStep = room.game ? room.game.playlistStep + 1 : 0;
-      startDuelGame(room, nextStep);
+      startDuelGame(room, room.game ? room.game.playlistStep + 1 : 0);
     }
   }, delayMs);
 }
 
-// --- 1 vs 1 Duel Engine ---
-async function startDuelGame(room, playlistStep) {
-  clearRoomTimers(room);
-  const playlistIndex = getPlaylistIndexForStep(room, playlistStep);
-  const meta = DUEL_PLAYLIST[playlistIndex];
-  room.gameNumber += 1;
-  room.status = 'playing';
-  room.matchWinner = null;
-
-  const roundScores = {};
-  room.players.forEach(p => {
-    roundScores[p.id] = 0;
-    if (typeof room.scores[p.id] !== 'number') room.scores[p.id] = 0;
-  });
-
-  room.game = {
-    type: meta.type,
-    playlistIndex,
-    playlistStep,
-    round: 0,
-    totalRounds: meta.rounds,
-    roundScores,
-    submissions: {},
-    skipVotes: [],
-    hintShown: false,
-    roundResolved: false,
-    lastRoundSummary: null,
-    currentQuestion: null,
-    ended: false
-  };
-
-  gm(
-    room,
-    `${meta.icon} GAME #${room.gameNumber}: ${meta.name}\n${meta.subtitle} (${meta.rounds} ronde).`
-  );
-
-  await startDuelRound(room);
-}
-
+// --- Scoring & Match Victory ---
 function awardPoints(room, playerId, pts) {
   if (!room.game || !pts) return;
   room.game.roundScores[playerId] = (room.game.roundScores[playerId] || 0) + pts;
 
-  // Track round win streaks
   if (!room.streaks) room.streaks = {};
   if (!room.bestStreaks) room.bestStreaks = {};
   room.players.forEach(p => {
@@ -404,40 +335,50 @@ function awardPoints(room, playerId, pts) {
 
 function checkMatchVictory(room) {
   if (!room.targetScore || room.targetScore <= 0 || room.players.length < 2) return false;
-  const [p1, p2] = room.players;
-  const s1 = room.scores[p1.id] || 0;
-  const s2 = room.scores[p2.id] || 0;
-  if (s1 < room.targetScore && s2 < room.targetScore) return false;
-  if (s1 === s2) return false;
+  const ranked = [...room.players].sort((a, b) => (room.scores[b.id] || 0) - (room.scores[a.id] || 0));
+  const top = ranked[0];
+  const second = ranked[1];
+  const topScore = room.scores[top.id] || 0;
+  const secondScore = room.scores[second.id] || 0;
+  if (topScore < room.targetScore) return false;
+  if (topScore === secondScore) return false;
 
-  const champ = s1 > s2 ? p1 : p2;
-  const runnerUp = champ.id === p1.id ? p2 : p1;
   if (room.game) room.game.ended = true;
   room.status = 'match_over';
+  const standings = ranked.map(p => ({
+    id: p.id,
+    name: p.name,
+    score: room.scores[p.id] || 0,
+    bestStreak: room.bestStreaks?.[p.id] || 0
+  }));
   room.matchWinner = {
-    id: champ.id,
-    name: champ.name,
-    score: room.scores[champ.id] || 0,
-    opponentName: runnerUp.name,
-    opponentScore: room.scores[runnerUp.id] || 0,
+    id: top.id,
+    name: top.name,
+    score: topScore,
+    opponentName: second.name,
+    opponentScore: secondScore,
     gamesPlayed: room.gameNumber,
-    targetScore: room.targetScore
+    targetScore: room.targetScore,
+    standings
   };
   clearRoomTimers(room);
-  const b1 = room.bestStreaks?.[p1.id] || 0;
-  const b2 = room.bestStreaks?.[p2.id] || 0;
+  const medals = ['🥇', '🥈', '🥉'];
+  const boardLines = standings
+    .map((s, idx) => `${medals[idx] || `#${idx + 1}`} ${s.name}: ${s.score} game (Best Streak ${s.bestStreak}x)`)
+    .join('\n');
   gm(
     room,
-    `👑 MATCH SELESAI! ${champ.name} MENJADI JUARA dengan memenangkan ${room.scores[champ.id]} — ${room.scores[runnerUp.id]} jenis game (Target First to ${room.targetScore} Game)!\n📈 Rekap: ${room.gameNumber} game dimainkan · Best Streak: ${p1.name} (${b1}x) vs ${p2.name} (${b2}x).\nKlik "Main Lagi (Rematch)" atau ketik /rematch untuk tanding ulang!`
+    `👑 MATCH SELESAI! ${top.name} MENJADI JUARA (Target First to ${room.targetScore} Game)!\n\n📊 Klasemen Akhir (${room.gameNumber} game dimainkan):\n${boardLines}\n\nKlik "Main Lagi (Rematch)" atau ketik /rematch untuk tanding ulang!`
   );
   broadcast(room);
   return true;
 }
 
+// --- Timers for WordChain & Who Am I ---
 function armBombTimer(room) {
   if (room.bombTimer) clearTimeout(room.bombTimer);
   const g = room.game;
-  if (!g || g.ended || g.roundResolved || g.type !== 'wordchain') return;
+  if (!g || g.ended || g.roundResolved || g.engine !== 'wordchain') return;
   g.turnDeadline = Date.now() + 10000;
   broadcast(room);
 
@@ -445,11 +386,21 @@ function armBombTimer(room) {
     room.bombTimer = null;
     if (!rooms.has(room.code) || !room.game || room.game.ended || room.game.roundResolved) return;
     const loser = getPlayer(room, g.turnPlayerId);
-    const winner = room.players.find(p => p.id !== g.turnPlayerId);
-    if (!winner) return;
+    const survivors = room.players.filter(p => p.id !== g.turnPlayerId);
+    if (!survivors.length) return;
     g.roundResolved = true;
-    awardPoints(room, winner.id, 1);
-    g.lastRoundSummary = `💥 BOOM! Waktu ${loser?.name || 'pemain'} habis! ${winner.name} menang ronde ini (+1 poin).`;
+
+    const passer = g.lastWordPlayerId ? getPlayer(room, g.lastWordPlayerId) : null;
+    if (passer && passer.id !== g.turnPlayerId) {
+      awardPoints(room, passer.id, 1);
+      g.lastRoundSummary = `💥 BOOM! Waktu ${loser?.name || 'pemain'} habis! ${passer.name} (pelempar bom terakhir) menang ronde ini (+1 poin).`;
+    } else if (survivors.length === 1) {
+      awardPoints(room, survivors[0].id, 1);
+      g.lastRoundSummary = `💥 BOOM! Waktu ${loser?.name || 'pemain'} habis! ${survivors[0].name} menang ronde ini (+1 poin).`;
+    } else {
+      survivors.forEach(p => awardPoints(room, p.id, 1));
+      g.lastRoundSummary = `💥 BOOM! Waktu ${loser?.name || 'pemain'} habis di giliran pertama! Semua pemain lain selamat (+1 poin).`;
+    }
     gm(room, g.lastRoundSummary);
     advanceDuelRoundOrFinish(room, 2500);
   }, 10000);
@@ -458,11 +409,11 @@ function armBombTimer(room) {
 function scheduleWhoClueReveal(room) {
   if (room.clueTimer) clearTimeout(room.clueTimer);
   const g = room.game;
-  if (!g || g.ended || g.roundResolved || g.type !== 'who' || (g.clueLevel || 1) >= 3) return;
+  if (!g || g.ended || g.roundResolved || g.currentQuestion?.visualType !== 'who' || (g.clueLevel || 1) >= 3) return;
 
   room.clueTimer = setTimeout(() => {
     room.clueTimer = null;
-    if (!rooms.has(room.code) || !room.game || room.game.ended || room.game.roundResolved || room.game.type !== 'who') return;
+    if (!rooms.has(room.code) || !room.game || room.game.ended || room.game.roundResolved) return;
     g.clueLevel = (g.clueLevel || 1) + 1;
     const clueText = g.currentQuestion.clues[g.clueLevel - 1];
     gm(room, `🕵️ Petunjuk #${g.clueLevel}: ${clueText}`, 'clue');
@@ -471,120 +422,113 @@ function scheduleWhoClueReveal(room) {
   }, 6500);
 }
 
+// --- Unified 128-Game Arena Engine ---
+async function startDuelGame(room, playlistStep) {
+  clearRoomTimers(room);
+  const playlistIndex = getPlaylistIndexForStep(room, playlistStep);
+  const meta = GAME_CATALOG[playlistIndex];
+  room.gameNumber += 1;
+  room.status = 'playing';
+  room.matchWinner = null;
+
+  const roundScores = {};
+  room.players.forEach(p => {
+    roundScores[p.id] = 0;
+    if (typeof room.scores[p.id] !== 'number') room.scores[p.id] = 0;
+  });
+
+  room.game = {
+    type: meta.type,
+    engine: meta.engine,
+    playlistIndex,
+    playlistStep,
+    round: 0,
+    totalRounds: meta.rounds || 3,
+    roundScores,
+    submissions: {},
+    skipVotes: [],
+    hintShown: false,
+    roundResolved: false,
+    lastRoundSummary: null,
+    currentQuestion: null,
+    ended: false
+  };
+
+  gm(room, `${meta.icon} GAME #${room.gameNumber}: ${meta.name}\n${meta.subtitle} (${room.game.totalRounds} ronde).`);
+  await startDuelRound(room);
+}
+
 async function startDuelRound(room) {
   const g = room.game;
   if (!g || g.ended) return;
 
-  if (room.bombTimer) {
-    clearTimeout(room.bombTimer);
-    room.bombTimer = null;
-  }
-  if (room.clueTimer) {
-    clearTimeout(room.clueTimer);
-    room.clueTimer = null;
-  }
+  ['bombTimer', 'clueTimer'].forEach(k => {
+    if (room[k]) {
+      clearTimeout(room[k]);
+      room[k] = null;
+    }
+  });
 
+  const meta = GAME_CATALOG[g.playlistIndex];
   g.round += 1;
   g.roundStartedAt = Date.now();
   g.submissions = {};
   g.skipVotes = [];
   g.hintShown = false;
   g.roundResolved = false;
+  g.memoryRevealUntil = null;
+  g.reactionGreenAt = null;
 
-  if (g.type === 'word') {
-    const picked = pickNextFromBank(room, 'word', DUEL_WORD_QUESTIONS);
-    g.currentQuestion = picked.isDynamicScramble
-      ? { ...picked, prompt: `Susun huruf acak (${picked.category}): ${scrambleWord(picked.rawWord)}` }
-      : picked;
-    gm(room, `⚡ Ronde ${g.round}/${g.totalRounds} — Tebak Kata:\n"${g.currentQuestion.prompt}"`, 'clue');
-  } else if (g.type === 'emoji') {
-    g.currentQuestion = pickNextFromBank(room, 'emoji', DUEL_EMOJI_QUESTIONS);
-    gm(room, `🎭 Ronde ${g.round}/${g.totalRounds} — Tebak Emoji (${g.currentQuestion.category}): ${g.currentQuestion.emoji}`, 'clue');
-  } else if (g.type === 'math') {
-    g.currentQuestion = generateMathQuestion();
-    gm(room, `🔢 Ronde ${g.round}/${g.totalRounds} — ${g.currentQuestion.category}:\n${g.currentQuestion.prompt}`, 'clue');
-  } else if (g.type === 'rps') {
-    g.currentQuestion = null;
-    gm(room, `✊ Ronde ${g.round}/${g.totalRounds} — Suit Taktis!\nPilih Batu, Kertas, atau Gunting di panel game.`, 'clue');
-  } else if (g.type === 'trivia') {
-    // 95% live international dataset (4,000+ questions), 5% Indonesian local trivia
-    let liveQ = null;
-    if (crypto.randomInt(0, 100) < 95) {
-      liveQ = await getLiveTriviaQuestion(room.seenQuizIds);
-    }
-    if (liveQ) {
-      g.currentQuestion = liveQ;
+  const q = await meta.generate(room);
+  g.currentQuestion = q;
+
+  if (g.engine === 'choice') {
+    if (q.visualType === 'memory') {
+      g.memoryRevealUntil = Date.now() + 3500;
+      g.roundStartedAt = g.memoryRevealUntil;
+      gm(room, `${meta.icon} Ronde ${g.round}/${g.totalRounds} — ${meta.name}: Hafalkan urutan di panel game dalam 3,5 detik!`, 'clue');
     } else {
-      const localQ = pickNextFromBank(room, 'trivia', DUEL_TRIVIA_QUESTIONS);
-      g.currentQuestion = { ...localQ, source: 'Soal Lokal 🇮🇩' };
+      gm(room, `${meta.icon} Ronde ${g.round}/${g.totalRounds} — ${meta.name}\n${q.question}`, 'clue');
     }
-    gm(
-      room,
-      `🧠 Ronde ${g.round}/${g.totalRounds} — [${g.currentQuestion.category} · ${g.currentQuestion.source}]\n${g.currentQuestion.question}`,
-      'clue'
-    );
-  } else if (g.type === 'flag') {
-    const flagQ = await getLiveFlagQuestion(room.seenQuizIds);
-    g.currentQuestion = flagQ;
-    gm(
-      room,
-      `🏳️ Ronde ${g.round}/${g.totalRounds} — Tebak Bendera Dunia [${flagQ.source}]\nBendera negara manakah yang tampil di panel game?`,
-      'clue'
-    );
-  } else if (g.type === 'truefalse') {
-    let liveBool = null;
-    if (crypto.randomInt(0, 100) < 90) {
-      liveBool = await getLiveBooleanQuestion(room.seenQuizIds);
-    }
-    if (liveBool) {
-      g.currentQuestion = liveBool;
+  } else if (g.engine === 'truefalse') {
+    gm(room, `${meta.icon} Ronde ${g.round}/${g.totalRounds} — ${meta.name}\n"${q.statement}"`, 'clue');
+  } else if (g.engine === 'text') {
+    if (q.visualType === 'who') {
+      g.clueLevel = 1;
+      gm(room, `🕵️ Ronde ${g.round}/${g.totalRounds} — ${q.prompt}\nPetunjuk #1: ${q.clues[0]}`, 'clue');
+      scheduleWhoClueReveal(room);
+    } else if (q.visualType === 'emoji') {
+      gm(room, `${meta.icon} Ronde ${g.round}/${g.totalRounds} — ${q.prompt} ${q.emoji}`, 'clue');
     } else {
-      const localB = pickNextFromBank(room, 'truefalse', DUEL_TRUEFALSE_QUESTIONS);
-      g.currentQuestion = { ...localB, source: 'Fakta Lokal 🇮🇩' };
+      gm(room, `${meta.icon} Ronde ${g.round}/${g.totalRounds} — ${q.prompt}`, 'clue');
     }
-    gm(
-      room,
-      `⚖️ Ronde ${g.round}/${g.totalRounds} — Benar atau Hoaks? [${g.currentQuestion.source}]\n"${g.currentQuestion.statement}"`,
-      'clue'
-    );
-  } else if (g.type === 'estimate') {
-    g.currentQuestion = pickNextFromBank(room, 'estimate', DUEL_ESTIMATION_QUESTIONS);
-    gm(
-      room,
-      `🎯 Ronde ${g.round}/${g.totalRounds} — Tebak Angka:\n${g.currentQuestion.prompt} (${g.currentQuestion.min}–${g.currentQuestion.max})`,
-      'clue'
-    );
-  } else if (g.type === 'deduction') {
-    g.currentQuestion = pickNextFromBank(room, 'deduction', DUEL_MINI_MYSTERIES);
-    gm(
-      room,
-      `🔍 Duel Deduksi — ${g.currentQuestion.title}\n${g.currentQuestion.story}\nBaca 3 petunjuk di panel game dan pilih pelakunya secepat mungkin!`,
-      'clue'
-    );
-  } else if (g.type === 'wordchain') {
-    const starter = pickNextFromBank(room, 'wordchain', DUEL_WORDCHAIN_STARTERS);
+  } else if (g.engine === 'math') {
+    gm(room, `${meta.icon} Ronde ${g.round}/${g.totalRounds} — ${q.prompt}`, 'clue');
+  } else if (g.engine === 'rps') {
+    gm(room, `${meta.icon} Ronde ${g.round}/${g.totalRounds} — Suit Taktis! Pilih Batu, Kertas, atau Gunting di panel game.`, 'clue');
+  } else if (g.engine === 'estimate') {
+    gm(room, `🎯 Ronde ${g.round}/${g.totalRounds} — ${q.prompt} (${q.min}–${q.max})`, 'clue');
+  } else if (g.engine === 'wordchain') {
+    const starter = q.starter;
     g.currentWord = starter;
     g.requiredLetter = starter[starter.length - 1];
     g.chainHistory = [starter];
     g.usedWords = new Set([starter.toLowerCase()]);
+    g.lastWordPlayerId = null;
     const starterPlayer = room.players[(g.round - 1) % room.players.length];
     g.turnPlayerId = starterPlayer.id;
     gm(
       room,
-      `💣 Ronde ${g.round}/${g.totalRounds} — Bom Kata Berantai!\nKata awal: "${starter}". Giliran ${starterPlayer.name}: kirim kata berawalan huruf "${g.requiredLetter}" dalam 10 detik!`,
+      `💣 Ronde ${g.round}/${g.totalRounds} — Bom Kata Berantai!\nKata awal: "${starter}". Giliran ${starterPlayer.name}: kirim kata berawalan "${g.requiredLetter}" dalam 10 detik!`,
       'clue'
     );
     armBombTimer(room);
     return;
-  } else if (g.type === 'who') {
-    g.currentQuestion = pickNextFromBank(room, 'who', DUEL_WHO_QUESTIONS);
-    g.clueLevel = 1;
-    gm(
-      room,
-      `🕵️ Ronde ${g.round}/${g.totalRounds} — Siapa/Apa Aku? (${g.currentQuestion.category})\nPetunjuk #1: ${g.currentQuestion.clues[0]}`,
-      'clue'
-    );
-    scheduleWhoClueReveal(room);
+  } else if (g.engine === 'stopwatch') {
+    gm(room, `⏱️ Ronde ${g.round}/${g.totalRounds} — Tekan STOP sedekat mungkin dengan ${q.targetSec.toFixed(2)} detik!`, 'clue');
+  } else if (g.engine === 'reaction') {
+    g.reactionGreenAt = Date.now() + q.delayMs;
+    gm(room, `🟢 Ronde ${g.round}/${g.totalRounds} — Adu Refleks! Tunggu lampu HIJAU di panel game lalu klik secepat kilat!`, 'clue');
   }
 
   broadcast(room);
@@ -594,22 +538,18 @@ function advanceDuelRoundOrFinish(room, delayMs = 2400) {
   const g = room.game;
   if (!g) return;
 
-  if (room.bombTimer) {
-    clearTimeout(room.bombTimer);
-    room.bombTimer = null;
-  }
-  if (room.clueTimer) {
-    clearTimeout(room.clueTimer);
-    room.clueTimer = null;
-  }
+  ['bombTimer', 'clueTimer'].forEach(k => {
+    if (room[k]) {
+      clearTimeout(room[k]);
+      room[k] = null;
+    }
+  });
 
-  // Early clinch check: if lead > remaining rounds (e.g. 2-0 after round 2 of 3), clinch the game!
   const remainingRounds = g.totalRounds - g.round;
   let clinched = false;
-  if (room.players.length === 2 && remainingRounds > 0) {
-    const [p1, p2] = room.players;
-    const diff = Math.abs((g.roundScores[p1.id] || 0) - (g.roundScores[p2.id] || 0));
-    if (diff > remainingRounds) clinched = true;
+  if (room.players.length >= 2 && remainingRounds > 0) {
+    const sortedRoundScores = room.players.map(p => g.roundScores[p.id] || 0).sort((a, b) => b - a);
+    if (sortedRoundScores[0] - sortedRoundScores[1] > remainingRounds) clinched = true;
   }
 
   if (g.round >= g.totalRounds || clinched) {
@@ -629,74 +569,66 @@ function finishDuelGame(room) {
   const g = room.game;
   g.ended = true;
 
-  const [p1, p2] = room.players;
-  const s1 = g.roundScores[p1.id] || 0;
-  const s2 = g.roundScores[p2.id] || 0;
-  const meta = DUEL_PLAYLIST[g.playlistIndex];
-
+  const meta = GAME_CATALOG[g.playlistIndex];
+  const prevRanked = [...room.players].sort((a, b) => (room.scores[b.id] || 0) - (room.scores[a.id] || 0));
   const prevLeader =
-    (room.scores[p1.id] || 0) > (room.scores[p2.id] || 0)
-      ? p1.id
-      : (room.scores[p2.id] || 0) > (room.scores[p1.id] || 0)
-        ? p2.id
-        : null;
+    prevRanked.length >= 2 && (room.scores[prevRanked[0].id] || 0) > (room.scores[prevRanked[1].id] || 0)
+      ? prevRanked[0].id
+      : null;
+
+  const roundRanked = [...room.players].sort((a, b) => (g.roundScores[b.id] || 0) - (g.roundScores[a.id] || 0));
+  const topRoundScore = g.roundScores[roundRanked[0]?.id] || 0;
+  const topPlayers = roundRanked.filter(p => (g.roundScores[p.id] || 0) === topRoundScore);
 
   let resultLine;
   let gameWinnerId = null;
-  if (s1 > s2) {
-    gameWinnerId = p1.id;
-    room.scores[p1.id] = (room.scores[p1.id] || 0) + 1;
-    resultLine = `🏆 ${p1.name} memenangkan game ${meta.name} (${s1} - ${s2})! (+1 Game Win)`;
-  } else if (s2 > s1) {
-    gameWinnerId = p2.id;
-    room.scores[p2.id] = (room.scores[p2.id] || 0) + 1;
-    resultLine = `🏆 ${p2.name} memenangkan game ${meta.name} (${s2} - ${s1})! (+1 Game Win)`;
+  if (topRoundScore > 0 && topPlayers.length === 1) {
+    const winner = topPlayers[0];
+    gameWinnerId = winner.id;
+    room.scores[winner.id] = (room.scores[winner.id] || 0) + 1;
+    const scoreSummary = roundRanked.map(p => `${p.name} ${g.roundScores[p.id] || 0}`).join(' · ');
+    resultLine = `🏆 ${winner.name} memenangkan ${meta.name}! (${scoreSummary}) (+1 Game Win)`;
   } else {
-    resultLine = `🤝 Game ${meta.name} berakhir seri (${s1} - ${s2}) — belum ada poin game bertambah.`;
+    const tiedNames = topPlayers.map(p => p.name).join(' & ');
+    resultLine = `🤝 ${meta.name} berakhir seri (${tiedNames}: ${topRoundScore} poin) — belum ada poin game bertambah.`;
   }
 
   if (gameWinnerId && prevLeader && prevLeader !== gameWinnerId) {
-    const newLeader =
-      (room.scores[p1.id] || 0) > (room.scores[p2.id] || 0)
-        ? p1.id
-        : (room.scores[p2.id] || 0) > (room.scores[p1.id] || 0)
-          ? p2.id
-          : null;
-    if (newLeader === gameWinnerId) {
+    const newRanked = [...room.players].sort((a, b) => (room.scores[b.id] || 0) - (room.scores[a.id] || 0));
+    if (newRanked[0].id === gameWinnerId && (room.scores[newRanked[0].id] || 0) > (room.scores[newRanked[1].id] || 0)) {
       const winner = getPlayer(room, gameWinnerId);
-      if (winner) gm(room, `⚡ COMEBACK! ${winner.name} membalikkan keadaan dan memimpin skor game!`);
+      if (winner) gm(room, `⚡ COMEBACK! ${winner.name} membalikkan keadaan dan memimpin klasemen!`);
     }
   }
 
   if (checkMatchVictory(room)) return;
 
-  const total1 = room.scores[p1.id] || 0;
-  const total2 = room.scores[p2.id] || 0;
-
   room.status = 'transition';
-  const nextIdx = getPlaylistIndexForStep(room, g.playlistStep + 1);
-  const nextMeta = DUEL_PLAYLIST[nextIdx];
+  const nextMeta = GAME_CATALOG[getPlaylistIndexForStep(room, g.playlistStep + 1)];
   const targetNote = room.targetScore > 0 ? ` (First to ${room.targetScore} Game)` : ' (Mode Endless ∞)';
+  const standingsLine = [...room.players]
+    .sort((a, b) => (room.scores[b.id] || 0) - (room.scores[a.id] || 0))
+    .map(p => `${p.name} ${room.scores[p.id] || 0}`)
+    .join(' · ');
 
   gm(
     room,
-    `${resultLine}\n📊 Skor Game Menang: ${p1.name} ${total1} — ${total2} ${p2.name}${targetNote}\n\n⏭️ Lanjut otomatis ke Game #${room.gameNumber + 1}: ${nextMeta.icon} ${nextMeta.name} dalam 5 detik...`
+    `${resultLine}\n📊 Klasemen Game: ${standingsLine}${targetNote}\n\n⏭️ Lanjut otomatis ke Game #${room.gameNumber + 1}: ${nextMeta.icon} ${nextMeta.name} dalam 5 detik...`
   );
-
   scheduleNextGame(room, 5000);
 }
 
-// --- Guess / Answer Handlers ---
+// --- Free-Text & Engine Resolvers ---
 function handleFreeTextGameInput(room, player, rawText) {
   const g = room.game;
   if (!g || g.ended || g.roundResolved) return false;
 
-  if (g.type === 'word' || g.type === 'emoji' || g.type === 'who') {
+  if (g.engine === 'text' && g.currentQuestion) {
     const guess = normalizeText(rawText);
-    if (!guess || !g.currentQuestion) return false;
+    if (!guess) return false;
     const isCorrect = g.currentQuestion.answers.some(ans => {
       const norm = normalizeText(ans);
-      return guess === norm || guess.includes(norm);
+      return guess === norm || (norm.length >= 4 && guess.includes(norm));
     });
     if (!isCorrect) return false;
 
@@ -708,32 +640,33 @@ function handleFreeTextGameInput(room, player, rawText) {
     return true;
   }
 
-  if (g.type === 'math' && g.currentQuestion) {
+  if (g.engine === 'math' && g.currentQuestion) {
     const cleaned = String(rawText || '').trim().replace(/,/g, '.');
     if (!/^-?\d+(\.\d+)?$/.test(cleaned)) return false;
     if (Number(cleaned) !== g.currentQuestion.answer) return false;
 
     g.roundResolved = true;
     awardPoints(room, player.id, 1);
-    g.lastRoundSummary = `🔥 ${player.name} paling cepat menghitung! Jawabannya ${g.currentQuestion.answer} (+1 poin).`;
+    g.lastRoundSummary = `🔥 ${player.name} tercepat menghitung! Jawabannya ${g.currentQuestion.answer} (+1 poin).`;
     gm(room, g.lastRoundSummary);
     advanceDuelRoundOrFinish(room, 2000);
     return true;
   }
 
-  if (g.type === 'wordchain') {
+  if (g.engine === 'wordchain') {
     if (player.id !== g.turnPlayerId) return false;
     const word = String(rawText || '').trim().replace(/[^a-zA-Z]/g, '').toUpperCase();
-    if (word.length < 2) return false;
-    if (word[0] !== g.requiredLetter) return false;
-    if (g.usedWords.has(word.toLowerCase())) return false;
+    if (word.length < 2 || word[0] !== g.requiredLetter || g.usedWords.has(word.toLowerCase())) return false;
 
     g.usedWords.add(word.toLowerCase());
     g.currentWord = word;
     g.requiredLetter = word[word.length - 1];
     g.chainHistory.push(word);
-    const nextPlayer = room.players.find(p => p.id !== player.id);
-    if (!nextPlayer) return false;
+    g.lastWordPlayerId = player.id;
+    const active = getActivePlayers(room);
+    const curIdx = active.findIndex(p => p.id === player.id);
+    const nextPlayer = active[(curIdx + 1) % active.length];
+    if (!nextPlayer || nextPlayer.id === player.id) return false;
     g.turnPlayerId = nextPlayer.id;
     armBombTimer(room);
     return true;
@@ -744,56 +677,42 @@ function handleFreeTextGameInput(room, player, rawText) {
 
 function resolveRpsRound(room) {
   const g = room.game;
-  const [p1, p2] = room.players;
-  const c1 = g.submissions[p1.id].value;
-  const c2 = g.submissions[p2.id].value;
   const emoji = { batu: '✊ Batu', kertas: '✋ Kertas', gunting: '✌️ Gunting' };
+  const submitted = room.players.filter(p => g.submissions[p.id]);
+  const choicesSet = new Set(submitted.map(p => g.submissions[p.id].value));
 
   g.roundResolved = true;
   let winnerText;
-  if (c1 === c2) {
-    winnerText = `Seri! Keduanya memilih ${emoji[c1]}.`;
-  } else if (
-    (c1 === 'batu' && c2 === 'gunting') ||
-    (c1 === 'kertas' && c2 === 'batu') ||
-    (c1 === 'gunting' && c2 === 'kertas')
-  ) {
-    awardPoints(room, p1.id, 1);
-    winnerText = `${p1.name} menang ronde ini! (+1 poin)`;
+  if (choicesSet.size !== 2) {
+    winnerText = choicesSet.size === 1 ? 'Seri! Semua memilih gerakan yang sama.' : 'Seri! Ketiga gerakan muncul semua.';
   } else {
-    awardPoints(room, p2.id, 1);
-    winnerText = `${p2.name} menang ronde ini! (+1 poin)`;
+    const arr = [...choicesSet];
+    const beats = { batu: 'gunting', kertas: 'batu', gunting: 'kertas' };
+    const winChoice = beats[arr[0]] === arr[1] ? arr[0] : arr[1];
+    const winners = submitted.filter(p => g.submissions[p.id].value === winChoice);
+    winners.forEach(w => awardPoints(room, w.id, 1));
+    winnerText = `${winners.map(w => w.name).join(', ')} menang dengan ${emoji[winChoice]}! (+1 poin)`;
   }
 
-  g.lastRoundSummary = `${p1.name}: ${emoji[c1]} vs ${p2.name}: ${emoji[c2]} — ${winnerText}`;
+  const picksSummary = submitted.map(p => `${p.name}: ${emoji[g.submissions[p.id].value]}`).join(' | ');
+  g.lastRoundSummary = `${picksSummary} — ${winnerText}`;
   gm(room, `✊ Hasil Ronde ${g.round}: ${g.lastRoundSummary}`);
   advanceDuelRoundOrFinish(room, 2400);
 }
 
 function resolveChoiceRound(room) {
   const g = room.game;
-  let correctVal;
-  let correctLabel;
-  let getLabel;
-
-  if (g.type === 'trivia' || g.type === 'flag') {
-    correctVal = g.currentQuestion.answer;
-    correctLabel = g.currentQuestion.options[correctVal];
-    getLabel = v => g.currentQuestion.options[v];
-  } else if (g.type === 'deduction') {
-    correctVal = g.currentQuestion.culprit;
-    correctLabel = g.currentQuestion.suspects[correctVal];
-    getLabel = v => g.currentQuestion.suspects[v];
-  } else {
-    // truefalse
-    correctVal = g.currentQuestion.answer;
-    correctLabel = correctVal ? 'BENAR (Fakta)' : 'SALAH (Hoaks)';
-    getLabel = v => (v ? 'Benar' : 'Hoaks');
-  }
+  const isTF = g.engine === 'truefalse';
+  const correctVal = g.currentQuestion.answer;
+  const correctLabel = isTF
+    ? correctVal ? 'BENAR (Fakta)' : 'SALAH (Hoaks)'
+    : g.currentQuestion.options[correctVal];
+  const getLabel = v => (isTF ? (v ? 'Benar' : 'Hoaks') : g.currentQuestion.options[v]);
 
   g.roundResolved = true;
   const startedAt = g.roundStartedAt || Date.now();
   const entries = room.players
+    .filter(p => g.submissions[p.id])
     .map(p => ({
       player: p,
       ...g.submissions[p.id],
@@ -804,30 +723,23 @@ function resolveChoiceRound(room) {
   const correctEntries = entries.filter(e => e.value === correctVal);
   const lines = [];
 
-  if (correctEntries.length === 1) {
-    const winner = correctEntries[0];
-    awardPoints(room, winner.player.id, 1);
+  if (correctEntries.length >= 1) {
+    const fastestTime = correctEntries[0].time;
+    const winners = correctEntries.filter(e => e.time - fastestTime <= 50);
+    const winnerIds = new Set(winners.map(w => w.player.id));
+    winners.forEach(w => awardPoints(room, w.player.id, 1));
+
     entries.forEach(entry => {
       const picked = getLabel(entry.value);
-      if (entry.player.id === winner.player.id) {
-        lines.push(`✅ ${entry.player.name} (${picked} · ${entry.elapsedSec} dtk) +1 poin`);
+      if (winnerIds.has(entry.player.id)) {
+        lines.push(`⚡ ${entry.player.name} (${picked} · ${entry.elapsedSec} dtk) +1 poin${correctEntries.length > 1 ? ' (Tercepat!)' : ''}`);
+      } else if (entry.value === correctVal) {
+        const gap = ((entry.time - fastestTime) / 1000).toFixed(1);
+        lines.push(`✓ ${entry.player.name} benar (${entry.elapsedSec} dtk · +${gap} dtk lebih lambat) +0`);
       } else {
         lines.push(`❌ ${entry.player.name} (${picked}) +0`);
       }
     });
-  } else if (correctEntries.length === 2) {
-    const [fast, slow] = correctEntries;
-    const gapMs = slow.time - fast.time;
-    if (gapMs <= 50) {
-      awardPoints(room, fast.player.id, 1);
-      awardPoints(room, slow.player.id, 1);
-      lines.push(`✅ ${fast.player.name} (${fast.elapsedSec} dtk) +1 poin`);
-      lines.push(`✅ ${slow.player.name} (${slow.elapsedSec} dtk) +1 poin (Sama cepat!)`);
-    } else {
-      awardPoints(room, fast.player.id, 1);
-      lines.push(`⚡ ${fast.player.name} (${getLabel(fast.value)} · ${fast.elapsedSec} dtk) +1 poin (Tercepat!)`);
-      lines.push(`✓ ${slow.player.name} benar (${slow.elapsedSec} dtk · kalah cepat ${(gapMs / 1000).toFixed(1)} dtk) +0`);
-    }
   } else {
     entries.forEach(entry => {
       lines.push(`❌ ${entry.player.name} (${getLabel(entry.value)}) +0`);
@@ -835,38 +747,97 @@ function resolveChoiceRound(room) {
   }
 
   const extra = g.currentQuestion.explanation ? `\n💡 ${g.currentQuestion.explanation}` : '';
-  g.lastRoundSummary = `Jawaban: ${correctLabel}. ${lines.join(' · ')}`;
+  g.lastRoundSummary = `Jawaban: ${correctLabel}. ${lines.slice(0, 4).join(' · ')}`;
   gm(room, `📋 Hasil Ronde ${g.round}:\nJawaban: ${correctLabel}\n${lines.join('\n')}${extra}`);
-  advanceDuelRoundOrFinish(room, g.type === 'trivia' || g.type === 'flag' ? 2500 : 3000);
+  advanceDuelRoundOrFinish(room, 2500);
 }
 
 function resolveEstimateRound(room) {
   const g = room.game;
-  const [p1, p2] = room.players;
-  const v1 = Number(g.submissions[p1.id].value);
-  const v2 = Number(g.submissions[p2.id].value);
   const target = g.currentQuestion.target;
   const unit = g.currentQuestion.unit ? ` ${g.currentQuestion.unit}` : '';
-  const d1 = Math.abs(v1 - target);
-  const d2 = Math.abs(v2 - target);
+  const entries = room.players
+    .filter(p => g.submissions[p.id])
+    .map(p => {
+      const val = Number(g.submissions[p.id].value);
+      return { player: p, val, diff: Math.abs(val - target) };
+    })
+    .sort((a, b) => a.diff - b.diff);
 
   g.roundResolved = true;
-  let result;
-  if (d1 < d2) {
-    awardPoints(room, p1.id, 1);
-    result = `${p1.name} lebih dekat (selisih ${d1})! +1 poin`;
-  } else if (d2 < d1) {
-    awardPoints(room, p2.id, 1);
-    result = `${p2.name} lebih dekat (selisih ${d2})! +1 poin`;
-  } else {
-    awardPoints(room, p1.id, 1);
-    awardPoints(room, p2.id, 1);
-    result = `Sama dekatnya! Keduanya +1 poin`;
-  }
+  const minDiff = entries[0]?.diff ?? Infinity;
+  const winners = entries.filter(e => e.diff === minDiff);
+  winners.forEach(w => awardPoints(room, w.player.id, 1));
 
-  g.lastRoundSummary = `Target: ${target}${unit} | ${p1.name}: ${v1} vs ${p2.name}: ${v2} — ${result}`;
+  const guessList = entries.map(e => `${e.player.name}: ${e.val}`).join(' · ');
+  g.lastRoundSummary = `Target: ${target}${unit} | ${guessList} — ${winners.map(w => w.player.name).join(' & ')} paling dekat (selisih ${minDiff})! +1 poin`;
   gm(room, `🎯 Hasil Ronde ${g.round}: ${g.lastRoundSummary}`);
   advanceDuelRoundOrFinish(room, 2600);
+}
+
+function resolveStopwatchRound(room) {
+  const g = room.game;
+  const targetMs = g.currentQuestion.targetSec * 1000;
+  const entries = room.players
+    .filter(p => g.submissions[p.id])
+    .map(p => {
+      const elapsedMs = Math.max(0, g.submissions[p.id].time - g.roundStartedAt);
+      return { player: p, elapsedSec: (elapsedMs / 1000).toFixed(2), diffMs: Math.abs(elapsedMs - targetMs) };
+    })
+    .sort((a, b) => a.diffMs - b.diffMs);
+
+  g.roundResolved = true;
+  const minDiff = entries[0]?.diffMs ?? Infinity;
+  const winners = entries.filter(e => Math.abs(e.diffMs - minDiff) <= 15);
+  winners.forEach(w => awardPoints(room, w.player.id, 1));
+
+  const list = entries.map(e => `${e.player.name}: ${e.elapsedSec}s (±${(e.diffMs / 1000).toFixed(2)}s)`).join(' · ');
+  g.lastRoundSummary = `Target ${g.currentQuestion.targetSec.toFixed(2)}s | ${list} — 🏆 ${winners.map(w => w.player.name).join(' & ')} +1 poin!`;
+  gm(room, `⏱️ Hasil Ronde ${g.round}: ${g.lastRoundSummary}`);
+  advanceDuelRoundOrFinish(room, 2500);
+}
+
+function resolveReactionRound(room) {
+  const g = room.game;
+  const entries = room.players
+    .filter(p => g.submissions[p.id])
+    .map(p => ({ player: p, ...g.submissions[p.id] }));
+
+  g.roundResolved = true;
+  const valid = entries.filter(e => !e.falseStart).sort((a, b) => a.reactionMs - b.reactionMs);
+  const lines = [];
+
+  if (valid.length >= 1) {
+    const best = valid[0].reactionMs;
+    const winners = valid.filter(v => v.reactionMs - best <= 15);
+    const winIds = new Set(winners.map(w => w.player.id));
+    winners.forEach(w => awardPoints(room, w.player.id, 1));
+
+    entries.forEach(e => {
+      if (e.falseStart) lines.push(`🚫 ${e.player.name} (Curi start!) +0`);
+      else if (winIds.has(e.player.id)) lines.push(`⚡ ${e.player.name} (${e.reactionMs} ms) +1 poin!`);
+      else lines.push(`✓ ${e.player.name} (${e.reactionMs} ms) +0`);
+    });
+  } else {
+    entries.forEach(e => lines.push(`🚫 ${e.player.name} (Curi start!) +0`));
+  }
+
+  g.lastRoundSummary = lines.join(' · ');
+  gm(room, `🟢 Hasil Refleks Ronde ${g.round}:\n${lines.join('\n')}`);
+  advanceDuelRoundOrFinish(room, 2400);
+}
+
+function maybeResolvePendingRound(room) {
+  const g = room.game;
+  if (!g || g.ended || g.roundResolved) return;
+  const needed = getActivePlayers(room).length;
+  const count = Object.keys(g.submissions || {}).length;
+  if (count < needed || needed < 2) return;
+  if (g.engine === 'rps') resolveRpsRound(room);
+  else if (g.engine === 'estimate') resolveEstimateRound(room);
+  else if (g.engine === 'choice' || g.engine === 'truefalse') resolveChoiceRound(room);
+  else if (g.engine === 'stopwatch') resolveStopwatchRound(room);
+  else if (g.engine === 'reaction') resolveReactionRound(room);
 }
 
 function sanitizeTargetScore(val) {
@@ -877,16 +848,14 @@ function sanitizeTargetScore(val) {
   return 5;
 }
 
-// --- Socket.IO handlers ---
+// --- Socket.IO Handlers ---
 io.on('connection', socket => {
   socket.on('room:create', ({ name, mode, targetScore }, cb) => {
     name = String(name || 'Player 1').trim().slice(0, 24);
     const selectedMode = mode === 'detective' ? 'detective' : 'duel';
     const goal = sanitizeTargetScore(targetScore);
     let roomCode;
-    do {
-      roomCode = code();
-    } while (rooms.has(roomCode));
+    do { roomCode = code(); } while (rooms.has(roomCode));
 
     const room = {
       code: roomCode,
@@ -907,7 +876,7 @@ io.on('connection', socket => {
       lastActivityAt: Date.now(),
       usedBank: {},
       seenQuizIds: new Set(),
-      playlistOrder: shuffleIndices(DUEL_PLAYLIST.length),
+      playlistOrder: shuffleIndices(GAME_CATALOG.length),
       players: [{ id: socket.id, name, online: true }],
       messages: [],
       game: null
@@ -920,26 +889,36 @@ io.on('connection', socket => {
   socket.on('room:join', ({ code: rawCode, name }, cb) => {
     const room = rooms.get(String(rawCode || '').trim().toUpperCase());
     if (!room) return cb?.({ ok: false, error: 'Room tidak ditemukan. Periksa kembali kode undangan.' });
-    if (room.players.length >= 2) return cb?.({ ok: false, error: 'Room sudah penuh. Maksimal 2 pemain.' });
+    if (room.players.length >= MAX_PLAYERS) {
+      return cb?.({ ok: false, error: `Room sudah penuh. Maksimal ${MAX_PLAYERS} pemain.` });
+    }
     if (room.players.some(p => p.id === socket.id)) {
       return cb?.({ ok: true, room: publicRoom(room), playerId: socket.id });
     }
-    let playerName = String(name || 'Player 2').trim().slice(0, 24) || 'Player 2';
-    if (room.players.some(p => p.name.toLowerCase() === playerName.toLowerCase())) {
-      playerName = `${playerName.slice(0, 20)} (2)`;
+    const baseName = String(name || `Player ${room.players.length + 1}`).trim().slice(0, 20) || `Player ${room.players.length + 1}`;
+    let playerName = baseName;
+    let suffix = 2;
+    while (room.players.some(p => p.name.toLowerCase() === playerName.toLowerCase())) {
+      playerName = `${baseName} (${suffix++})`;
     }
     room.players.push({ id: socket.id, name: playerName, online: true });
     room.scores[socket.id] = 0;
     room.streaks[socket.id] = 0;
     room.bestStreaks[socket.id] = 0;
+    if (room.game?.roundScores) room.game.roundScores[socket.id] = 0;
     room.lastActivityAt = Date.now();
     socket.join(room.code);
     const modeLabel =
       room.mode === 'duel'
-        ? `1 vs 1 Duel (${room.targetScore > 0 ? `First to ${room.targetScore}` : 'Endless'})`
+        ? `Arena ${GAME_CATALOG.length} Game (${room.targetScore > 0 ? `First to ${room.targetScore} Game` : 'Endless'})`
         : 'Detective Co-op';
-    if (room.players.length === 2) {
-      gm(room, `${playerName} bergabung! Mode aktif: ${modeLabel}. Host dapat memulai permainan sekarang.`);
+    if (room.players.length >= 2) {
+      gm(
+        room,
+        `${playerName} bergabung (${room.players.length}/${MAX_PLAYERS} pemain)! Mode: ${modeLabel}. ${
+          room.status === 'lobby' ? 'Host bisa mulai sekarang atau tunggu pemain lain (maks 8).' : 'Langsung ikut bermain di ronde aktif!'
+        }`
+      );
     } else {
       broadcast(room);
     }
@@ -998,13 +977,13 @@ io.on('connection', socket => {
     const room = findRoom(socket);
     if (!room) return cb?.({ ok: false, error: 'Kamu belum berada di room.' });
     if (room.hostId !== socket.id) return cb?.({ ok: false, error: 'Hanya host yang bisa memulai game.' });
-    if (room.players.length !== 2) return cb?.({ ok: false, error: 'Tunggu sampai dua pemain bergabung.' });
+    if (room.players.length < 2) return cb?.({ ok: false, error: 'Minimal 2 pemain untuk memulai game.' });
     if (room.game && !room.game.ended) return cb?.({ ok: false, error: 'Game sedang berjalan.' });
 
     if (room.mode === 'detective') {
       startDetectiveCase(room, 0);
     } else {
-      room.playlistOrder = shuffleIndices(DUEL_PLAYLIST.length);
+      room.playlistOrder = shuffleIndices(GAME_CATALOG.length);
       await startDuelGame(room, 0);
     }
     cb?.({ ok: true });
@@ -1013,27 +992,22 @@ io.on('connection', socket => {
   socket.on('game:next-now', async (_data, cb) => {
     const room = findRoom(socket);
     if (!room) return cb?.({ ok: false, error: 'Room tidak ditemukan.' });
-    if (room.players.length !== 2) return cb?.({ ok: false, error: 'Butuh 2 pemain untuk lanjut.' });
+    if (room.players.length < 2) return cb?.({ ok: false, error: 'Minimal 2 pemain untuk lanjut.' });
     if (room.status === 'match_over') return cb?.({ ok: false, error: 'Match sudah selesai. Gunakan tombol Rematch!' });
     if (!room.game || !room.game.ended) return cb?.({ ok: false, error: 'Game saat ini belum selesai.' });
 
-    if (room.mode === 'detective') {
-      startDetectiveCase(room, room.game.caseIndex + 1);
-    } else {
-      await startDuelGame(room, room.game.playlistStep + 1);
-    }
+    if (room.mode === 'detective') startDetectiveCase(room, room.game.caseIndex + 1);
+    else await startDuelGame(room, room.game.playlistStep + 1);
     cb?.({ ok: true });
   });
 
   socket.on('game:rematch', async ({ targetScore } = {}, cb) => {
     const room = findRoom(socket);
     if (!room) return cb?.({ ok: false, error: 'Room tidak ditemukan.' });
-    if (room.players.length !== 2) return cb?.({ ok: false, error: 'Butuh 2 pemain untuk rematch.' });
+    if (room.players.length < 2) return cb?.({ ok: false, error: 'Minimal 2 pemain untuk rematch.' });
 
     clearRoomTimers(room);
-    if (targetScore !== undefined) {
-      room.targetScore = sanitizeTargetScore(targetScore);
-    }
+    if (targetScore !== undefined) room.targetScore = sanitizeTargetScore(targetScore);
     room.players.forEach(p => {
       room.scores[p.id] = 0;
       room.streaks[p.id] = 0;
@@ -1042,9 +1016,9 @@ io.on('connection', socket => {
     room.gameNumber = 0;
     room.matchWinner = null;
     const lastIdx = room.game ? room.game.playlistIndex : -1;
-    room.playlistOrder = shuffleIndices(DUEL_PLAYLIST.length, lastIdx);
-    const goalLabel = room.targetScore > 0 ? `First to ${room.targetScore} Menang` : 'Endless ∞';
-    gm(room, `🔄 REMATCH DIMULAI (${goalLabel})! Skor di-reset ke 0 — 0 dengan urutan game acak & soal yang tetap fresh!`);
+    room.playlistOrder = shuffleIndices(GAME_CATALOG.length, lastIdx);
+    const goalLabel = room.targetScore > 0 ? `First to ${room.targetScore} Game` : 'Endless ∞';
+    gm(room, `🔄 REMATCH DIMULAI (${goalLabel})! Skor di-reset ke 0 dengan urutan acak dari ${GAME_CATALOG.length} game!`);
     await startDuelGame(room, 0);
     cb?.({ ok: true });
   });
@@ -1057,60 +1031,56 @@ io.on('connection', socket => {
     if (!message) return cb?.({ ok: false, error: 'Pesan tidak boleh kosong.' });
     room.lastActivityAt = Date.now();
 
-    // Support quick chat slash commands (/score, /hint, /skip, /next, /rematch, /commands)
     if (message.startsWith('/')) {
       const cmd = message.split(/\s+/)[0].toLowerCase();
       if (cmd === '/score' || cmd === '/skor') {
-        const lines = room.players.map(
-          p => `• ${p.name}: ${room.scores[p.id] || 0} game menang (Best Streak: ${room.bestStreaks?.[p.id] || 0}x)`
-        );
+        const lines = [...room.players]
+          .sort((a, b) => (room.scores[b.id] || 0) - (room.scores[a.id] || 0))
+          .map(p => `• ${p.name}: ${room.scores[p.id] || 0} game menang (Best Streak: ${room.bestStreaks?.[p.id] || 0}x)`);
         const goal = room.targetScore > 0 ? `First to ${room.targetScore} Game` : 'Endless ∞';
         gm(room, `📊 Skor Saat Ini (${goal} · Game #${room.gameNumber}):\n${lines.join('\n')}`);
         return cb?.({ ok: true });
       }
       if (cmd === '/commands' || cmd === '/cmd') {
-        gm(room, '⌨️ Perintah Cepat Chat:\n/score — Cek skor & win streak\n/hint — Minta petunjuk soal\n/skip — Vote lewati soal\n/next — Lanjut ke game berikutnya\n/rematch — Mulai ulang match setelah selesai');
+        gm(room, `⌨️ Perintah Cepat Chat (${GAME_CATALOG.length} game tersedia):\n/score — Cek klasemen & win streak\n/hint — Minta petunjuk soal\n/skip — Vote lewati soal\n/next — Lanjut ke game berikutnya\n/rematch — Mulai ulang match`);
         return cb?.({ ok: true });
       }
       if (cmd === '/hint' && room.mode === 'duel' && room.game && !room.game.ended && !room.game.roundResolved) {
-        if ((room.game.type === 'word' || room.game.type === 'emoji') && !room.game.hintShown) {
+        if (room.game.engine === 'text' && room.game.currentQuestion?.hint && !room.game.hintShown) {
           room.game.hintShown = true;
           gm(room, `💡 Petunjuk (${player.name}): ${room.game.currentQuestion.hint}`, 'clue');
         }
         return cb?.({ ok: true });
       }
       if (cmd === '/skip' && room.mode === 'duel' && room.game && !room.game.ended && !room.game.roundResolved) {
-        if (['word', 'emoji', 'math', 'who'].includes(room.game.type)) {
+        if (room.game.engine === 'text' || room.game.engine === 'math') {
+          const need = getSkipThreshold(room);
           if (!room.game.skipVotes.includes(socket.id)) room.game.skipVotes.push(socket.id);
-          if (room.game.skipVotes.length >= 2) {
+          if (room.game.skipVotes.length >= need) {
             room.game.roundResolved = true;
-            const ansText = room.game.type === 'math' ? room.game.currentQuestion.answer : room.game.currentQuestion.answers[0];
+            const ansText = room.game.engine === 'math' ? room.game.currentQuestion.answer : room.game.currentQuestion.answers[0];
             room.game.lastRoundSummary = `⏭️ Ronde dilewati. Jawaban: "${ansText}".`;
             gm(room, room.game.lastRoundSummary);
             advanceDuelRoundOrFinish(room, 2000);
           } else {
-            gm(room, `${player.name} ingin melewati soal ini (/skip). Menunggu lawan...`);
+            gm(room, `${player.name} ingin melewati soal (${room.game.skipVotes.length}/${need} vote).`);
           }
         }
         return cb?.({ ok: true });
       }
-      if (cmd === '/next' && room.game?.ended && room.status !== 'match_over' && room.players.length === 2) {
+      if (cmd === '/next' && room.game?.ended && room.status !== 'match_over' && room.players.length >= 2) {
         if (room.mode === 'detective') startDetectiveCase(room, room.game.caseIndex + 1);
         else startDuelGame(room, room.game.playlistStep + 1);
         return cb?.({ ok: true });
       }
-      if (cmd === '/rematch' && room.mode === 'duel' && room.players.length === 2) {
+      if (cmd === '/rematch' && room.mode === 'duel' && room.players.length >= 2) {
         clearRoomTimers(room);
-        room.players.forEach(p => {
-          room.scores[p.id] = 0;
-          room.streaks[p.id] = 0;
-          room.bestStreaks[p.id] = 0;
-        });
+        room.players.forEach(p => { room.scores[p.id] = 0; room.streaks[p.id] = 0; room.bestStreaks[p.id] = 0; });
         room.gameNumber = 0;
         room.matchWinner = null;
         const lastIdx = room.game ? room.game.playlistIndex : -1;
-        room.playlistOrder = shuffleIndices(DUEL_PLAYLIST.length, lastIdx);
-        gm(room, `🔄 REMATCH DIMULAI oleh ${player.name}! Skor reset ke 0 — 0!`);
+        room.playlistOrder = shuffleIndices(GAME_CATALOG.length, lastIdx);
+        gm(room, `🔄 REMATCH DIMULAI oleh ${player.name}! Skor reset ke 0!`);
         startDuelGame(room, 0);
         return cb?.({ ok: true });
       }
@@ -1132,20 +1102,19 @@ io.on('connection', socket => {
     cb?.({ ok: true });
   });
 
-  // --- 1 vs 1 Duel Actions ---
+  // --- Unified Duel Actions ---
   socket.on('duel:action', ({ action, value }, cb) => {
     const room = findRoom(socket);
     if (!room || room.mode !== 'duel' || !room.game || room.game.ended) {
-      return cb?.({ ok: false, error: 'Tidak ada duel aktif.' });
+      return cb?.({ ok: false, error: 'Tidak ada game aktif.' });
     }
     const g = room.game;
     const player = getPlayer(room, socket.id);
     if (!player) return cb?.({ ok: false, error: 'Pemain tidak valid.' });
     if (g.roundResolved) return cb?.({ ok: false, error: 'Ronde sedang berpindah...' });
 
-    // Free-text games (word, emoji, math, who)
-    if (['word', 'emoji', 'math', 'who'].includes(g.type)) {
-      if (action === 'hint' && (g.type === 'word' || g.type === 'emoji')) {
+    if (g.engine === 'text' || g.engine === 'math') {
+      if (action === 'hint' && g.engine === 'text' && g.currentQuestion?.hint) {
         if (!g.hintShown) {
           g.hintShown = true;
           gm(room, `💡 Petunjuk (${player.name}): ${g.currentQuestion.hint}`, 'clue');
@@ -1153,109 +1122,91 @@ io.on('connection', socket => {
         return cb?.({ ok: true });
       }
       if (action === 'skip') {
+        const need = getSkipThreshold(room);
         if (!g.skipVotes.includes(socket.id)) g.skipVotes.push(socket.id);
-        if (g.skipVotes.length >= 2) {
+        if (g.skipVotes.length >= need) {
           g.roundResolved = true;
-          const ansText = g.type === 'math' ? g.currentQuestion.answer : g.currentQuestion.answers[0];
+          const ansText = g.engine === 'math' ? g.currentQuestion.answer : g.currentQuestion.answers[0];
           g.lastRoundSummary = `⏭️ Ronde dilewati. Jawaban: "${ansText}".`;
           gm(room, g.lastRoundSummary);
           advanceDuelRoundOrFinish(room, 2000);
         } else {
-          gm(room, `${player.name} ingin melewati soal ini. Menunggu persetujuan lawan...`);
+          gm(room, `${player.name} ingin melewati soal ini (${g.skipVotes.length}/${need} vote).`);
         }
         return cb?.({ ok: true });
       }
       if (action === 'guess') {
-        const guessStr = String(value || '').trim().slice(0, 120);
+        const guessStr = String(value || '').trim().slice(0, 140);
         if (!guessStr) return cb?.({ ok: false, error: 'Masukkan jawaban terlebih dahulu.' });
-        room.messages.push({
-          id: crypto.randomUUID(),
-          kind: 'player',
-          playerId: socket.id,
-          name: player.name,
-          text: guessStr,
-          time: Date.now()
-        });
+        room.messages.push({ id: crypto.randomUUID(), kind: 'player', playerId: socket.id, name: player.name, text: guessStr, time: Date.now() });
         broadcast(room);
         handleFreeTextGameInput(room, player, guessStr);
         return cb?.({ ok: true });
       }
     }
 
-    // Word Chain Bomb
-    if (g.type === 'wordchain' && action === 'chain') {
+    if (g.engine === 'wordchain' && action === 'chain') {
       if (player.id !== g.turnPlayerId) return cb?.({ ok: false, error: 'Bukan giliranmu!' });
       const word = String(value || '').trim().replace(/[^a-zA-Z]/g, '').toUpperCase();
-      if (word.length < 2) return cb?.({ ok: false, error: 'Kata minimal 2 huruf (hanya huruf A-Z).' });
-      if (word[0] !== g.requiredLetter) {
-        return cb?.({ ok: false, error: `Kata harus diawali huruf "${g.requiredLetter}"!` });
-      }
-      if (g.usedWords.has(word.toLowerCase())) {
-        return cb?.({ ok: false, error: `Kata "${word}" sudah dipakai di ronde ini!` });
-      }
-      room.messages.push({
-        id: crypto.randomUUID(),
-        kind: 'player',
-        playerId: socket.id,
-        name: player.name,
-        text: `💣 ${word}`,
-        time: Date.now()
-      });
+      if (word.length < 2) return cb?.({ ok: false, error: 'Kata minimal 2 huruf (hanya A-Z).' });
+      if (word[0] !== g.requiredLetter) return cb?.({ ok: false, error: `Kata harus diawali huruf "${g.requiredLetter}"!` });
+      if (g.usedWords.has(word.toLowerCase())) return cb?.({ ok: false, error: `Kata "${word}" sudah dipakai di ronde ini!` });
+      room.messages.push({ id: crypto.randomUUID(), kind: 'player', playerId: socket.id, name: player.name, text: `💣 ${word}`, time: Date.now() });
       handleFreeTextGameInput(room, player, word);
       return cb?.({ ok: true });
     }
 
-    // RPS
-    if (g.type === 'rps') {
-      if (!['batu', 'kertas', 'gunting'].includes(value)) {
-        return cb?.({ ok: false, error: 'Pilihan tidak valid.' });
-      }
+    if (g.engine === 'rps') {
+      if (!['batu', 'kertas', 'gunting'].includes(value)) return cb?.({ ok: false, error: 'Pilihan tidak valid.' });
       if (g.submissions[socket.id]) return cb?.({ ok: false, error: 'Kamu sudah memilih di ronde ini.' });
       g.submissions[socket.id] = { value, time: Date.now() };
-      if (Object.keys(g.submissions).length >= 2) {
-        resolveRpsRound(room);
-      } else {
-        broadcast(room);
-      }
+      if (Object.keys(g.submissions).length >= getActivePlayers(room).length) resolveRpsRound(room);
+      else broadcast(room);
       return cb?.({ ok: true });
     }
 
-    // Trivia / Flag / Deduction / TrueFalse
-    if (g.type === 'trivia' || g.type === 'flag' || g.type === 'deduction' || g.type === 'truefalse') {
+    if (g.engine === 'choice' || g.engine === 'truefalse') {
       if (g.submissions[socket.id]) return cb?.({ ok: false, error: 'Kamu sudah menjawab ronde ini.' });
       let parsed = value;
-      if (g.type === 'truefalse') {
-        if (typeof value !== 'boolean') return cb?.({ ok: false, error: 'Pilihan harus Benar atau Hoaks.' });
+      if (g.engine === 'truefalse') {
+        if (typeof value !== 'boolean') return cb?.({ ok: false, error: 'Pilihan harus Benar atau Salah.' });
       } else {
         parsed = Number(value);
-        const maxLen =
-          g.type === 'trivia' || g.type === 'flag'
-            ? g.currentQuestion.options.length
-            : g.currentQuestion.suspects.length;
-        if (!Number.isInteger(parsed) || parsed < 0 || parsed >= maxLen) {
+        if (!Number.isInteger(parsed) || parsed < 0 || parsed >= g.currentQuestion.options.length) {
           return cb?.({ ok: false, error: 'Pilihan tidak valid.' });
         }
       }
       g.submissions[socket.id] = { value: parsed, time: Date.now() };
-      if (Object.keys(g.submissions).length >= 2) {
-        resolveChoiceRound(room);
-      } else {
-        broadcast(room);
-      }
+      if (Object.keys(g.submissions).length >= getActivePlayers(room).length) resolveChoiceRound(room);
+      else broadcast(room);
       return cb?.({ ok: true });
     }
 
-    // Estimate
-    if (g.type === 'estimate') {
+    if (g.engine === 'estimate') {
       const num = Number(value);
       if (!Number.isFinite(num)) return cb?.({ ok: false, error: 'Masukkan angka yang valid.' });
       if (g.submissions[socket.id]) return cb?.({ ok: false, error: 'Kamu sudah memasukkan angka.' });
       g.submissions[socket.id] = { value: Math.round(num), time: Date.now() };
-      if (Object.keys(g.submissions).length >= 2) {
-        resolveEstimateRound(room);
-      } else {
-        broadcast(room);
-      }
+      if (Object.keys(g.submissions).length >= getActivePlayers(room).length) resolveEstimateRound(room);
+      else broadcast(room);
+      return cb?.({ ok: true });
+    }
+
+    if (g.engine === 'stopwatch' && action === 'stop') {
+      if (g.submissions[socket.id]) return cb?.({ ok: false, error: 'Kamu sudah menekan STOP!' });
+      g.submissions[socket.id] = { time: Date.now() };
+      if (Object.keys(g.submissions).length >= getActivePlayers(room).length) resolveStopwatchRound(room);
+      else broadcast(room);
+      return cb?.({ ok: true });
+    }
+
+    if (g.engine === 'reaction' && action === 'react') {
+      if (g.submissions[socket.id]) return cb?.({ ok: false, error: 'Kamu sudah klik di ronde ini!' });
+      const now = Date.now();
+      const falseStart = now < g.reactionGreenAt;
+      g.submissions[socket.id] = { time: now, falseStart, reactionMs: falseStart ? 99999 : now - g.reactionGreenAt };
+      if (Object.keys(g.submissions).length >= getActivePlayers(room).length) resolveReactionRound(room);
+      else broadcast(room);
       return cb?.({ ok: true });
     }
 
@@ -1288,26 +1239,28 @@ io.on('connection', socket => {
       return cb?.({ ok: false, error: 'Tersangka tidak valid.' });
     }
     const player = getPlayer(room, socket.id);
+    room.game.accusations = room.game.accusations.filter(a => a.playerId !== socket.id);
     room.game.accusations.push({ playerId: socket.id, name: player.name, suspect });
-    gm(room, `${player.name} menuduh ${suspect}. Apakah detective lain setuju?`);
-    if (room.game.accusations.length >= 2) {
-      const a = room.game.accusations[0];
-      const b = room.game.accusations[1];
-      if (a.suspect === b.suspect) {
+    const requiredVotes = getActivePlayers(room).length;
+    gm(room, `${player.name} menuduh ${suspect} (${room.game.accusations.length}/${requiredVotes} detective telah memilih).`);
+    if (room.game.accusations.length >= requiredVotes) {
+      const uniqueSuspects = [...new Set(room.game.accusations.map(a => a.suspect))];
+      if (uniqueSuspects.length === 1) {
+        const accused = uniqueSuspects[0];
         room.game.ended = true;
         room.status = 'transition';
         const nextCase = DETECTIVE_CASES[(room.game.caseIndex + 1) % DETECTIVE_CASES.length];
-        const solved = a.suspect === activeCase.culprit;
+        const solved = accused === activeCase.culprit;
         gm(
           room,
           (solved
-            ? `🎉 Kasus terpecahkan! Kalian berhasil menangkap pelaku.\n\n${activeCase.solution}`
-            : `❌ Tuduhan kalian salah. ${a.suspect} bukan pelakunya.\n\n${activeCase.solution}`) +
+            ? `🎉 Kasus terpecahkan! Tim detective berhasil menangkap pelaku.\n\n${activeCase.solution}`
+            : `❌ Tuduhan tim salah. ${accused} bukan pelakunya.\n\n${activeCase.solution}`) +
             `\n\n⏭️ Lanjut otomatis ke kasus berikutnya: ${nextCase.title} dalam 6 detik...`
         );
         scheduleNextGame(room, 6000);
       } else {
-        gm(room, 'Pendapat kalian berbeda. Diskusikan kembali dan buat tuduhan baru setelah menyatukan teori.');
+        gm(room, 'Pendapat tim masih berbeda. Diskusikan kembali dan buat tuduhan yang sama semua untuk menutup kasus!');
       }
       room.game.accusations = [];
     }
@@ -1326,10 +1279,19 @@ io.on('connection', socket => {
       rooms.delete(room.code);
     } else {
       if (room.hostId === socket.id) room.hostId = room.players[0].id;
-      clearRoomTimers(room);
-      room.status = 'lobby';
-      room.game = null;
-      gm(room, `👋 ${leaver?.name || 'Pemain'} keluar dari room. Menunggu pemain baru bergabung…`);
+      if (room.players.length < 2) {
+        clearRoomTimers(room);
+        room.status = 'lobby';
+        room.game = null;
+        gm(room, `👋 ${leaver?.name || 'Pemain'} keluar dari room. Menunggu pemain baru bergabung (min 2 pemain)…`);
+      } else {
+        if (room.game && !room.game.ended && room.game.engine === 'wordchain' && room.game.turnPlayerId === socket.id) {
+          room.game.turnPlayerId = room.players[0].id;
+          armBombTimer(room);
+        }
+        gm(room, `👋 ${leaver?.name || 'Pemain'} keluar dari room (${room.players.length}/${MAX_PLAYERS} pemain tersisa).`);
+        maybeResolvePendingRound(room);
+      }
     }
     cb?.({ ok: true });
   });
@@ -1340,10 +1302,10 @@ io.on('connection', socket => {
     const player = getPlayer(room, socket.id);
     if (player) player.online = false;
     broadcast(room);
+    maybeResolvePendingRound(room);
   });
 });
 
-// Periodic cleanup of abandoned rooms (all players offline > 30 mins)
 setInterval(() => {
   const cutoff = Date.now() - 30 * 60 * 1000;
   for (const [roomCode, room] of rooms.entries()) {
@@ -1356,5 +1318,5 @@ setInterval(() => {
 }, 5 * 60 * 1000).unref();
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Detective & 1v1 Duel Room running on http://localhost:${PORT}`);
+  console.log(`Multiplayer Game Room (${GAME_CATALOG.length} games, 2-${MAX_PLAYERS} players) running on http://localhost:${PORT}`);
 });

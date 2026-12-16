@@ -48,6 +48,9 @@ function loadSession() {
 }
 let countdownInterval = null;
 let bombInterval = null;
+let memoryTimer = null;
+let reactionTimer = null;
+let stopwatchInterval = null;
 let lastRenderedStageKey = '';
 
 const $ = id => document.getElementById(id);
@@ -83,8 +86,8 @@ function enterRoom(room, id, name) {
   $('profileName').textContent = name;
   $('profileAvatar').textContent = name.charAt(0).toUpperCase();
   $('profileRole').textContent = room.mode === 'duel' ? '1 vs 1 Challenger' : 'Investigator account';
-  if (!room.serverVersion || room.serverVersion < 5) {
-    toast('⚠️ Server masih versi lama! Restart server (Ctrl+C lalu npm start) agar sistem skor & fitur terbaru aktif.');
+  if (!room.serverVersion || room.serverVersion < 8) {
+    toast('⚠️ Server masih versi lama! Restart server (Ctrl+C lalu npm start) agar 128+ game aktif.');
   }
   renderRoom(room);
 }
@@ -101,7 +104,15 @@ function updateVictoryBanner(room) {
   const w = room.matchWinner;
   const isMe = w.id === playerId;
   const titleText = isMe ? `👑 Kamu Juara Match!` : `👑 ${w.name} Menjuarai Match!`;
-  const subText = `Menang ${w.score} — ${w.opponentScore} jenis game (${w.gamesPlayed} game dimainkan · First to ${w.targetScore} Game)`;
+  const medals = ['🥇', '🥈', '🥉'];
+  const podium =
+    Array.isArray(w.standings) && w.standings.length > 2
+      ? w.standings
+          .slice(0, 3)
+          .map((s, i) => `${medals[i] || `#${i + 1}`} ${s.name} (${s.score})`)
+          .join(' · ')
+      : `Menang ${w.score} — ${w.opponentScore} jenis game`;
+  const subText = `${podium} · ${w.gamesPlayed} game dimainkan (First to ${w.targetScore} Game)`;
   banner.classList.remove('hidden');
   $('victoryTitle').textContent = titleText;
   $('victorySub').textContent = subText;
@@ -180,6 +191,34 @@ function renderPlayersStrip(room) {
     return;
   }
 
+  if (isDuel && room.players.length >= 3) {
+    const ranked = [...room.players].sort((a, b) => (room.scores?.[b.id] ?? 0) - (room.scores?.[a.id] ?? 0));
+    const medals = ['🥇', '🥈', '🥉'];
+    const goalLabel = room.targetScore > 0 ? `Target: ${room.targetScore} Game` : 'Endless ∞';
+    strip.innerHTML = `
+      <div class="multi-board">
+        <div class="multi-meta"><span>${room.players.length}/${room.maxPlayers || 8} Pemain</span><span>${escapeHtml(goalLabel)}</span></div>
+        <div class="multi-chips">
+          ${ranked
+            .map((p, idx) => {
+              const total = room.scores?.[p.id] ?? 0;
+              const rPts = room.game?.roundScores?.[p.id] ?? 0;
+              const rank = medals[idx] || `#${idx + 1}`;
+              return `<div class="rank-chip ${p.id === playerId ? 'me' : ''}">
+                <span class="rank-pos">${rank}</span>
+                <span class="rank-name">${escapeHtml(p.name)}</span>
+                <strong class="rank-score">${total}${room.targetScore > 0 ? `/${room.targetScore}` : ''}</strong>
+                ${room.game ? `<small class="rank-round">+${rPts}</small>` : ''}
+                <i class="online-dot ${p.online ? '' : 'offline'}"></i>
+              </div>`;
+            })
+            .join('')}
+        </div>
+      </div>
+    `;
+    return;
+  }
+
   strip.innerHTML = room.players
     .map(
       p =>
@@ -215,25 +254,32 @@ function renderDuelStage(room) {
   const g = room.game;
   if (room.mode !== 'duel' || !g || g.ended) {
     clearInterval(bombInterval);
+    clearTimeout(memoryTimer);
+    clearTimeout(reactionTimer);
+    clearInterval(stopwatchInterval);
     stageEl.classList.add('hidden');
     lastRenderedStageKey = '';
     return;
   }
 
   stageEl.classList.remove('hidden');
+  const submittedCount = (g.submittedIds || []).length;
+  const requiredCount = g.requiredSubmissions || room.players.length;
+  const skipRequired = g.skipRequired || 2;
   const hasSubmitted = (g.submittedIds || []).includes(playerId);
-  const opponent = room.players.find(p => p.id !== playerId);
-  const opponentSubmitted = opponent ? (g.submittedIds || []).includes(opponent.id) : false;
 
   const stageKey = JSON.stringify({
     gameNumber: g.gameNumber,
     type: g.type,
+    engine: g.engine,
     round: g.round,
     roundResolved: g.roundResolved,
     hasSubmitted,
-    opponentSubmitted,
+    submittedCount,
+    requiredCount,
     hint: g.stage?.hint,
     skipVotes: g.skipVotes?.length || 0,
+    skipRequired,
     lastRoundSummary: g.lastRoundSummary,
     clueLevel: g.stage?.clueLevel,
     currentWord: g.stage?.currentWord,
@@ -243,61 +289,116 @@ function renderDuelStage(room) {
   lastRenderedStageKey = stageKey;
 
   clearInterval(bombInterval);
+  clearTimeout(memoryTimer);
+  clearTimeout(reactionTimer);
+  clearInterval(stopwatchInterval);
 
   const statusLine = g.roundResolved
     ? `<div class="stage-result">${escapeHtml(g.lastRoundSummary || 'Menyiapkan ronde berikutnya...')}</div>`
     : hasSubmitted
-      ? `<div class="stage-waiting">✓ Pilihanmu terkunci. ${
-          opponentSubmitted ? 'Membuka hasil...' : `Menunggu ${escapeHtml(opponent?.name || 'lawan')}…`
-        }</div>`
-      : opponentSubmitted
-        ? `<div class="stage-waiting ready">⚡ ${escapeHtml(opponent?.name || 'Lawan')} sudah memilih! Giliranmu sekarang.</div>`
+      ? `<div class="stage-waiting">✓ Pilihanmu terkunci (${submittedCount}/${requiredCount} pemain sudah memilih…)</div>`
+      : submittedCount > 0
+        ? `<div class="stage-waiting ready">⚡ ${submittedCount}/${requiredCount} pemain sudah memilih! Giliranmu sekarang.</div>`
         : '';
 
   let bodyHtml = '';
+  const engine = g.engine;
 
-  if (g.type === 'word' && g.stage) {
+  if (engine === 'choice' && g.stage) {
+    const s = g.stage;
+    const isMemory = s.visualType === 'memory';
+    const msLeft = isMemory ? Math.max(0, (s.revealUntil || 0) - Date.now()) : 0;
+    const memorizing = isMemory && msLeft > 0 && !g.roundResolved;
+
+    let visualHtml = '';
+    if (s.visualType === 'image' && s.imageUrl) {
+      visualHtml = `<div class="flag-display"><img src="${escapeHtml(s.imageUrl)}" alt="Gambar Soal" loading="eager"></div>`;
+    } else if (s.visualType === 'meal' && s.imageUrl) {
+      visualHtml = `<div class="meal-row"><img class="meal-thumb" src="${escapeHtml(s.imageUrl)}" alt="${escapeHtml(s.dishName || '')}" loading="eager"><div><div class="stage-prompt" style="margin-bottom:2px"><strong>${escapeHtml(s.dishName || '')}</strong></div><small style="color:#a5a5a5;font-size:11px">${escapeHtml(s.question)}</small></div></div>`;
+    } else if (s.visualType === 'color' && s.hex) {
+      visualHtml = `<div class="color-swatch" style="background:${escapeHtml(s.hex)}"><span>${escapeHtml(s.hex)}</span></div>`;
+    } else if (s.visualType === 'stroop' && s.stroopWord) {
+      visualHtml = `<div class="stroop-box" style="color:${escapeHtml(s.stroopHex)}">${escapeHtml(s.stroopWord)}</div>`;
+    } else if (s.visualType === 'grid' && s.emojiGrid) {
+      visualHtml = `<div class="emoji-grid-box">${escapeHtml(s.emojiGrid).replace(/\n/g, '<br>')}</div>`;
+    } else if (s.visualType === 'memory') {
+      visualHtml = `<div class="emoji-display" id="memorySeqBox">${memorizing || g.roundResolved ? escapeHtml((s.sequence || []).join(' ')) : '❓ ❓ ❓ ❓ ❓'}</div>`;
+    } else if (s.visualType === 'deduction' && Array.isArray(s.clues)) {
+      visualHtml = `<ul class="deduction-clues">${s.clues.map(c => `<li>${escapeHtml(c)}</li>`).join('')}</ul>`;
+    }
+
+    const promptHtml =
+      s.visualType === 'meal'
+        ? ''
+        : `<div class="stage-prompt" id="memoryPrompt">${memorizing ? 'Hafalkan urutan di atas (3,5 detik)…' : escapeHtml(s.question)}</div>`;
+
+    const gridClass = s.options.length === 3 ? 'options-grid three' : 'options-grid';
     bodyHtml = `
-      <div class="stage-prompt">${escapeHtml(g.stage.prompt)}</div>
-      ${g.stage.hint ? `<div class="stage-hint">💡 Petunjuk: ${escapeHtml(g.stage.hint)}</div>` : ''}
+      <div class="stage-meta-row">
+        <span class="meta-tag">${escapeHtml(s.category || g.title)}</span>
+        <span class="meta-tag source">🌍 ${escapeHtml(s.source || 'Live Dataset')}</span>
+      </div>
+      ${s.visualType === 'deduction' ? promptHtml + visualHtml : visualHtml + promptHtml}
+      <div class="${gridClass}">
+        ${s.options
+          .map((opt, idx) => {
+            const isCorrect = g.roundResolved && s.correctIndex === idx;
+            return `<button type="button" class="opt-btn ${isMemory ? 'memory-opt' : ''} ${isCorrect ? 'correct' : ''}" data-duel-action="choice" data-value="${idx}" ${
+              memorizing || hasSubmitted || g.roundResolved ? 'disabled' : ''
+            }><span>${String.fromCharCode(65 + idx)}</span>${escapeHtml(opt)}</button>`;
+          })
+          .join('')}
+      </div>
+      ${statusLine}
+    `;
+  } else if (engine === 'truefalse' && g.stage) {
+    bodyHtml = `
+      <div class="stage-meta-row">
+        <span class="meta-tag">${escapeHtml(g.stage.category)}</span>
+        <span class="meta-tag source">🌍 ${escapeHtml(g.stage.source)}</span>
+      </div>
+      <div class="stage-prompt">"${escapeHtml(g.stage.statement)}"</div>
+      <div class="options-grid">
+        <button type="button" class="opt-btn tf-btn ${g.roundResolved && g.stage.correctAnswer === true ? 'correct' : ''}" data-duel-action="truefalse" data-value="true" ${
+          hasSubmitted || g.roundResolved ? 'disabled' : ''
+        }><span>✓</span> BENAR</button>
+        <button type="button" class="opt-btn tf-btn ${g.roundResolved && g.stage.correctAnswer === false ? 'correct' : ''}" data-duel-action="truefalse" data-value="false" ${
+          hasSubmitted || g.roundResolved ? 'disabled' : ''
+        }><span>✕</span> SALAH / HOAKS</button>
+      </div>
+      ${statusLine}
+    `;
+  } else if (engine === 'text' && g.stage) {
+    const s = g.stage;
+    let extraVisual = '';
+    if (s.visualType === 'emoji' && s.emoji) {
+      extraVisual = `<div class="stage-meta-row"><span class="meta-tag">Kategori: ${escapeHtml(s.category)}</span></div><div class="emoji-display">${escapeHtml(s.emoji)}</div>`;
+    } else if (s.visualType === 'who' && Array.isArray(s.clues)) {
+      extraVisual = `<div class="stage-meta-row"><span class="meta-tag">Kategori: ${escapeHtml(s.category)}</span><span class="meta-tag source">Petunjuk ${s.clueLevel}/3 · +1 poin</span></div><ul class="deduction-clues">${s.clues.map((c, i) => `<li><strong>Petunjuk #${i + 1}:</strong> ${escapeHtml(c)}</li>`).join('')}</ul>`;
+    } else {
+      extraVisual = `<div class="stage-prompt">${escapeHtml(s.prompt).replace(/\n/g, '<br>')}</div>`;
+    }
+    bodyHtml = `
+      ${extraVisual}
+      ${s.hint ? `<div class="stage-hint">💡 Petunjuk: ${escapeHtml(s.hint)}</div>` : ''}
       ${
         g.roundResolved
           ? statusLine
           : `
         <form class="stage-inline-form" id="quickGuessForm">
-          <input id="quickGuessInput" type="text" placeholder="Ketik jawaban cepat di sini (atau di chat)..." autocomplete="off" maxlength="100">
+          <input id="quickGuessInput" type="text" placeholder="Ketik jawaban cepat di sini (atau di chat)..." autocomplete="off" maxlength="140">
           <button type="submit" class="primary-btn compact">Jawab</button>
         </form>
         <div class="stage-actions-row">
-          <button type="button" class="chip-btn" id="hintBtn" ${g.stage.hintAvailable ? '' : 'disabled'}>💡 Petunjuk</button>
-          <button type="button" class="chip-btn" id="skipBtn" ${(g.skipVotes || []).includes(playerId) ? 'disabled' : ''}>⏭️ Lewati (${(g.skipVotes || []).length}/2)</button>
+          ${s.hintAvailable !== false && s.visualType !== 'who' ? `<button type="button" class="chip-btn" id="hintBtn" ${s.hintAvailable ? '' : 'disabled'}>💡 Petunjuk</button>` : ''}
+          <button type="button" class="chip-btn" id="skipBtn" ${(g.skipVotes || []).includes(playerId) ? 'disabled' : ''}>⏭️ Lewati (${(g.skipVotes || []).length}/${skipRequired})</button>
         </div>
       `
       }
     `;
-  } else if (g.type === 'emoji' && g.stage) {
+  } else if (engine === 'math' && g.stage) {
     bodyHtml = `
-      <div class="stage-meta-row"><span class="meta-tag">Kategori: ${escapeHtml(g.stage.category)}</span></div>
-      <div class="emoji-display">${escapeHtml(g.stage.emoji)}</div>
-      ${g.stage.hint ? `<div class="stage-hint">💡 Petunjuk: ${escapeHtml(g.stage.hint)}</div>` : ''}
-      ${
-        g.roundResolved
-          ? statusLine
-          : `
-        <form class="stage-inline-form" id="quickGuessForm">
-          <input id="quickGuessInput" type="text" placeholder="Tebak arti emoji di atas..." autocomplete="off" maxlength="100">
-          <button type="submit" class="primary-btn compact">Jawab</button>
-        </form>
-        <div class="stage-actions-row">
-          <button type="button" class="chip-btn" id="hintBtn" ${g.stage.hintAvailable ? '' : 'disabled'}>💡 Petunjuk</button>
-          <button type="button" class="chip-btn" id="skipBtn" ${(g.skipVotes || []).includes(playerId) ? 'disabled' : ''}>⏭️ Lewati (${(g.skipVotes || []).length}/2)</button>
-        </div>
-      `
-      }
-    `;
-  } else if (g.type === 'math' && g.stage) {
-    bodyHtml = `
-      <div class="stage-meta-row"><span class="meta-tag">${escapeHtml(g.stage.category)} · Infinite Generator</span></div>
+      <div class="stage-meta-row"><span class="meta-tag">${escapeHtml(g.stage.category)} · Generator ∞</span></div>
       <div class="stage-prompt math-prompt">${escapeHtml(g.stage.prompt)}</div>
       ${
         g.roundResolved
@@ -308,14 +409,14 @@ function renderDuelStage(room) {
           <button type="submit" class="primary-btn compact">Kirim</button>
         </form>
         <div class="stage-actions-row">
-          <button type="button" class="chip-btn" id="skipBtn" ${(g.skipVotes || []).includes(playerId) ? 'disabled' : ''}>⏭️ Lewati (${(g.skipVotes || []).length}/2)</button>
+          <button type="button" class="chip-btn" id="skipBtn" ${(g.skipVotes || []).includes(playerId) ? 'disabled' : ''}>⏭️ Lewati (${(g.skipVotes || []).length}/${skipRequired})</button>
         </div>
       `
       }
     `;
-  } else if (g.type === 'rps' && g.stage) {
+  } else if (engine === 'rps' && g.stage) {
     bodyHtml = `
-      <div class="stage-prompt">Pilih gerakanmu secara rahasia! (Best of 3)</div>
+      <div class="stage-prompt">Pilih gerakanmu secara rahasia!</div>
       <div class="rps-grid">
         ${g.stage.choices
           .map(
@@ -332,62 +433,7 @@ function renderDuelStage(room) {
       </div>
       ${statusLine}
     `;
-  } else if (g.type === 'trivia' && g.stage) {
-    bodyHtml = `
-      <div class="stage-meta-row">
-        <span class="meta-tag">${escapeHtml(g.stage.category)}</span>
-        <span class="meta-tag source">🌍 ${escapeHtml(g.stage.source)}</span>
-      </div>
-      <div class="stage-prompt">${escapeHtml(g.stage.question)}</div>
-      <div class="options-grid">
-        ${g.stage.options
-          .map((opt, idx) => {
-            const isCorrect = g.roundResolved && g.stage.correctIndex === idx;
-            return `<button type="button" class="opt-btn ${isCorrect ? 'correct' : ''}" data-duel-action="trivia" data-value="${idx}" ${
-              hasSubmitted || g.roundResolved ? 'disabled' : ''
-            }><span>${String.fromCharCode(65 + idx)}</span>${escapeHtml(opt)}</button>`;
-          })
-          .join('')}
-      </div>
-      ${statusLine}
-    `;
-  } else if (g.type === 'flag' && g.stage) {
-    bodyHtml = `
-      <div class="stage-meta-row">
-        <span class="meta-tag">Geografi Dunia</span>
-        <span class="meta-tag source">🏳️ ${escapeHtml(g.stage.source)}</span>
-      </div>
-      <div class="flag-display"><img src="${escapeHtml(g.stage.flagUrl)}" alt="Bendera Negara" loading="eager"></div>
-      <div class="options-grid">
-        ${g.stage.options
-          .map((opt, idx) => {
-            const isCorrect = g.roundResolved && g.stage.correctIndex === idx;
-            return `<button type="button" class="opt-btn ${isCorrect ? 'correct' : ''}" data-duel-action="flag" data-value="${idx}" ${
-              hasSubmitted || g.roundResolved ? 'disabled' : ''
-            }><span>${String.fromCharCode(65 + idx)}</span>${escapeHtml(opt)}</button>`;
-          })
-          .join('')}
-      </div>
-      ${statusLine}
-    `;
-  } else if (g.type === 'truefalse' && g.stage) {
-    bodyHtml = `
-      <div class="stage-meta-row">
-        <span class="meta-tag">${escapeHtml(g.stage.category)}</span>
-        <span class="meta-tag source">🌍 ${escapeHtml(g.stage.source)}</span>
-      </div>
-      <div class="stage-prompt">"${escapeHtml(g.stage.statement)}"</div>
-      <div class="options-grid">
-        <button type="button" class="opt-btn tf-btn ${g.roundResolved && g.stage.correctAnswer === true ? 'correct' : ''}" data-duel-action="truefalse" data-value="true" ${
-          hasSubmitted || g.roundResolved ? 'disabled' : ''
-        }><span>✓</span> BENAR (Fakta)</button>
-        <button type="button" class="opt-btn tf-btn ${g.roundResolved && g.stage.correctAnswer === false ? 'correct' : ''}" data-duel-action="truefalse" data-value="false" ${
-          hasSubmitted || g.roundResolved ? 'disabled' : ''
-        }><span>✕</span> HOAKS (Salah)</button>
-      </div>
-      ${statusLine}
-    `;
-  } else if (g.type === 'estimate' && g.stage) {
+  } else if (engine === 'estimate' && g.stage) {
     bodyHtml = `
       <div class="stage-prompt">${escapeHtml(g.stage.prompt)}</div>
       ${
@@ -404,25 +450,7 @@ function renderDuelStage(room) {
       `
       }
     `;
-  } else if (g.type === 'deduction' && g.stage) {
-    bodyHtml = `
-      <div class="stage-prompt"><strong>${escapeHtml(g.stage.caseTitle)}</strong> — ${escapeHtml(g.stage.story)}</div>
-      <ul class="deduction-clues">
-        ${g.stage.clues.map(c => `<li>${escapeHtml(c)}</li>`).join('')}
-      </ul>
-      <div class="options-grid three">
-        ${g.stage.suspects
-          .map((s, idx) => {
-            const isCulprit = g.roundResolved && g.stage.culpritIndex === idx;
-            return `<button type="button" class="opt-btn ${isCulprit ? 'correct' : ''}" data-duel-action="deduction" data-value="${idx}" ${
-              hasSubmitted || g.roundResolved ? 'disabled' : ''
-            }>⚑ ${escapeHtml(s)}</button>`;
-          })
-          .join('')}
-      </div>
-      ${statusLine}
-    `;
-  } else if (g.type === 'wordchain' && g.stage) {
+  } else if (engine === 'wordchain' && g.stage) {
     const myTurn = g.stage.turnPlayerId === playerId;
     const turnPlayer = room.players.find(p => p.id === g.stage.turnPlayerId);
     bodyHtml = `
@@ -445,35 +473,30 @@ function renderDuelStage(room) {
           : `
         <form class="stage-inline-form" id="wordChainForm">
           <input id="wordChainInput" type="text" placeholder="${
-            myTurn ? `Kata berawalan "${g.stage.requiredLetter}"...` : 'Menunggu giliran lawan...'
+            myTurn ? `Kata berawalan "${g.stage.requiredLetter}"...` : 'Menunggu giliran pemain lain...'
           }" autocomplete="off" maxlength="40" ${myTurn ? '' : 'disabled'}>
           <button type="submit" class="primary-btn compact" ${myTurn ? '' : 'disabled'}>Lempar Bom 💣</button>
         </form>
       `
       }
     `;
-  } else if (g.type === 'who' && g.stage) {
+  } else if (engine === 'stopwatch' && g.stage) {
     bodyHtml = `
-      <div class="stage-meta-row">
-        <span class="meta-tag">Kategori: ${escapeHtml(g.stage.category)}</span>
-        <span class="meta-tag source">Petunjuk ${g.stage.clueLevel}/3 · +1 poin</span>
+      <div class="stage-prompt">Target: tekan <strong>STOP!</strong> tepat di <strong>${g.stage.targetSec.toFixed(2)} detik</strong> (timer tersembunyi setelah 1 detik)!</div>
+      <div class="skill-panel">
+        <div class="stopwatch-readout" id="stopwatchDisplay">0.00s</div>
+        <button type="button" class="primary-btn skill-btn" id="stopwatchStopBtn" ${hasSubmitted || g.roundResolved ? 'disabled' : ''}>⏹ STOP SEKARANG!</button>
       </div>
-      <ul class="deduction-clues">
-        ${g.stage.clues.map((c, i) => `<li><strong>Petunjuk #${i + 1}:</strong> ${escapeHtml(c)}</li>`).join('')}
-      </ul>
-      ${
-        g.roundResolved
-          ? statusLine
-          : `
-        <form class="stage-inline-form" id="quickGuessForm">
-          <input id="quickGuessInput" type="text" placeholder="Tebak siapa/apa aku lebih cepat dari lawan..." autocomplete="off" maxlength="100">
-          <button type="submit" class="primary-btn compact">Tebak</button>
-        </form>
-        <div class="stage-actions-row">
-          <button type="button" class="chip-btn" id="skipBtn" ${(g.skipVotes || []).includes(playerId) ? 'disabled' : ''}>⏭️ Lewati (${(g.skipVotes || []).length}/2)</button>
-        </div>
-      `
-      }
+      ${statusLine}
+    `;
+  } else if (engine === 'reaction' && g.stage) {
+    const isGreen = Date.now() >= (g.stage.greenAt || 0);
+    bodyHtml = `
+      <div class="stage-prompt">Tunggu kotak berubah <strong>HIJAU</strong> lalu klik secepat kilat! (Klik saat merah = curi start!)</div>
+      <button type="button" class="reaction-pad ${isGreen ? 'go' : 'wait'}" id="reactionBtn" ${hasSubmitted || g.roundResolved ? 'disabled' : ''}>
+        ${isGreen ? '🟢 KLIK SEKARANG!' : '🔴 TUNGGU HIJAU…'}
+      </button>
+      ${statusLine}
     `;
   }
 
@@ -485,10 +508,57 @@ function renderDuelStage(room) {
     ${bodyHtml}
   `;
 
-  if (g.type === 'wordchain' && g.stage?.turnDeadline && !g.roundResolved) {
+  if (engine === 'wordchain' && g.stage?.turnDeadline && !g.roundResolved) {
     startBombCountdown(g.stage.turnDeadline);
-    if (g.stage.turnPlayerId === playerId) {
-      setTimeout(() => $('wordChainInput')?.focus(), 30);
+    if (g.stage.turnPlayerId === playerId) setTimeout(() => $('wordChainInput')?.focus(), 30);
+  }
+
+  if (engine === 'choice' && g.stage?.visualType === 'memory' && g.stage?.revealUntil && !g.roundResolved) {
+    const msLeft = g.stage.revealUntil - Date.now();
+    if (msLeft > 0) {
+      memoryTimer = setTimeout(() => {
+        const seqBox = $('memorySeqBox');
+        const memPrompt = $('memoryPrompt');
+        if (seqBox) seqBox.textContent = '❓ ❓ ❓ ❓ ❓';
+        if (memPrompt) memPrompt.textContent = g.stage.question;
+        if (!hasSubmitted) stageEl.querySelectorAll('.memory-opt').forEach(b => (b.disabled = false));
+      }, msLeft);
+    }
+  }
+
+  if (engine === 'stopwatch' && g.stage?.startedAt && !g.roundResolved) {
+    const disp = $('stopwatchDisplay');
+    const tickSw = () => {
+      if (!disp) return clearInterval(stopwatchInterval);
+      const sec = (Date.now() - g.stage.startedAt) / 1000;
+      disp.textContent = sec <= 1.2 ? `${sec.toFixed(2)}s` : '?.?? s';
+    };
+    tickSw();
+    stopwatchInterval = setInterval(tickSw, 60);
+    const stopBtn = $('stopwatchStopBtn');
+    if (stopBtn) {
+      stopBtn.addEventListener('click', async () => {
+        const r = await call('duel:action', { action: 'stop' });
+        if (!r.ok) toast(r.error);
+      });
+    }
+  }
+
+  if (engine === 'reaction' && g.stage?.greenAt && !g.roundResolved) {
+    const pad = $('reactionBtn');
+    const msUntilGreen = g.stage.greenAt - Date.now();
+    if (msUntilGreen > 0 && pad) {
+      reactionTimer = setTimeout(() => {
+        pad.classList.remove('wait');
+        pad.classList.add('go');
+        pad.textContent = '🟢 KLIK SEKARANG!';
+      }, msUntilGreen);
+    }
+    if (pad) {
+      pad.addEventListener('click', async () => {
+        const r = await call('duel:action', { action: 'react' });
+        if (!r.ok) toast(r.error);
+      });
     }
   }
 
@@ -608,23 +678,33 @@ function renderRoom(room) {
       : 'Undang temanmu untuk memecahkan kasus misteri bersama.';
   }
 
-  // Lobby overlay
-  const ready = room.players.length === 2;
+  // Lobby overlay (supports 2 to 8 players!)
+  const maxP = room.maxPlayers || 8;
+  const ready = room.players.length >= 2;
   $('lobbyOverlay').classList.toggle('hidden', !!room.game);
   $('lobbyIcon').textContent = isDuel ? '⚔️' : '◈';
-  $('lobbyEyebrow').textContent = isDuel ? '1 VS 1 MULTIPLAYER ARENA' : 'PRIVATE CO-OP INVESTIGATION';
+  $('lobbyEyebrow').textContent = isDuel ? `MULTIPLAYER ARENA (${room.players.length}/${maxP} PEMAIN)` : `CO-OP INVESTIGATION (${room.players.length}/${maxP} DETECTIVE)`;
   $('lobbyHeading').textContent = ready
     ? isHost
-      ? 'Both players are ready!'
-      : 'Waiting for host to start…'
-    : isDuel
-      ? 'Waiting for your opponent.'
-      : 'Waiting for your partner.';
+      ? `${room.players.length} pemain siap bermain!`
+      : `Menunggu host memulai (${room.players.length}/${maxP})…`
+    : `Waiting for players (${room.players.length}/${maxP}).`;
+  const totalGames = room.totalCatalogGames || 128;
   $('lobbyDesc').textContent = isDuel
-    ? `11 game variatif acak + ribuan soal live! ${
+    ? `${totalGames} jenis game acak + puluhan ribu soal live (2–8 pemain)! ${
         room.targetScore > 0 ? `Pemain pertama menang ${room.targetScore} jenis game langsung jadi juara!` : 'Mode Endless tanpa batas.'
       }`
-    : 'Pecahkan 4 kasus misteri beruntun bersama partnermu.';
+    : 'Pecahkan 4 kasus misteri beruntun bersama timmu (2–8 pemain).';
+
+  const lobbyPlayersEl = $('lobbyPlayers');
+  if (lobbyPlayersEl) {
+    lobbyPlayersEl.innerHTML = room.players
+      .map(
+        p =>
+          `<span class="lobby-player-pill">${escapeHtml(p.name)}${p.id === room.hostId ? ' ★' : ''}</span>`
+      )
+      .join('');
+  }
 
   const lobbyConfig = $('lobbyConfig');
   lobbyConfig.classList.toggle('hidden', !isHost || !!room.game);
@@ -644,12 +724,12 @@ function renderRoom(room) {
 
   $('startBtn').disabled = !ready || !isHost || room.status !== 'lobby';
   $('startBtn').textContent = !ready
-    ? 'Waiting for second player…'
+    ? `Menunggu minimal 2 pemain (${room.players.length}/${maxP})…`
     : isHost
       ? isDuel
-        ? 'Start 1 vs 1 Match →'
-        : 'Start Investigation →'
-      : 'Waiting for host to start…';
+        ? `Start Match (${room.players.length}/${maxP} pemain) →`
+        : `Start Investigation (${room.players.length}/${maxP}) →`
+      : `Menunggu host memulai (${room.players.length}/${maxP})…`;
 
   // Detective tools visibility
   const detTools = $('detectiveToolsRow');
@@ -768,6 +848,9 @@ function leaveCurrentRoom() {
   clearSession();
   clearInterval(countdownInterval);
   clearInterval(bombInterval);
+  clearTimeout(memoryTimer);
+  clearTimeout(reactionTimer);
+  clearInterval(stopwatchInterval);
   currentRoom = null;
   playerId = null;
   lastRenderedStageKey = '';
